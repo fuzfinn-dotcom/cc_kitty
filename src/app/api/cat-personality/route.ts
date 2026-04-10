@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Anthropic } from "@anthropic-ai/sdk";
 import type { CatPersonalityResponse } from "@/types/cat-personality";
 
 // ============================================================
@@ -9,7 +8,7 @@ import type { CatPersonalityResponse } from "@/types/cat-personality";
 // 请求格式：multipart/form-data
 // 字段：
 //   - image: 文件（猫咪照片）
-//   - name: 字符串（猫咪名字，选填）
+//   - name: 字符串（选填）
 //   - ageStage: "kitten" | "adult" | "senior"
 //   - furLength: "short" | "medium" | "long"
 //   - friendliness: number 1-5
@@ -20,10 +19,12 @@ import type { CatPersonalityResponse } from "@/types/cat-personality";
 //   - destructive: number 1-5
 //
 // 响应格式：application/json（CatPersonalityResponse）
+//
+// AI 模型：MiniMax API（OpenAI-compatible 格式）
 // ============================================================
 
 // ============================================================
-// Anthropic 提示词
+// System Prompt
 // ============================================================
 const SYSTEM_PROMPT = `你是一位专业的猫咪行为分析专家。你的任务是根据用户提供的猫咪照片和行为信息，分析猫咪的性格特点。
 
@@ -162,9 +163,9 @@ function analyzeByRules(
     finalTags.push("陪伴型", "温和");
   }
 
-  const archetype = ARCHETYPES.find((a) =>
-    finalTags.some((t) => a.tags.includes(t))
-  ) ?? ARCHETYPES[5];
+  const archetype =
+    ARCHETYPES.find((a) => finalTags.some((t) => a.tags.includes(t))) ??
+    ARCHETYPES[5];
 
   const sociability = Math.round((friendliness + (6 - shyness)) / 2);
   const curiosity = Math.round((activity + destructive) / 2);
@@ -222,6 +223,74 @@ ${activityDesc}。${affectionDesc}。
 }
 
 // ============================================================
+// MiniMax API 调用
+// ============================================================
+
+interface MiniMaxMessageContent {
+  role: "user";
+  content: Array<{
+    type: "text" | "image_url";
+    text?: string;
+    image_url?: { url: string };
+  }>;
+}
+
+async function callMiniMaxAPI(
+  imageBase64: string,
+  mimeType: string,
+  userPrompt: string
+): Promise<string> {
+  const apiKey = process.env.MINIMAX_API_KEY;
+  if (!apiKey) throw new Error("MINIMAX_API_KEY 未设置");
+
+  const messages: MiniMaxMessageContent[] = [
+    {
+      role: "user",
+      content: [
+        {
+          type: "image_url",
+          image_url: {
+            url: `data:${mimeType};base64,${imageBase64}`,
+          },
+        },
+        { type: "text", text: userPrompt },
+      ],
+    },
+  ];
+
+  const response = await fetch(
+    "https://api.minimax.chat/v1/text/chatcompletion_v2",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "MiniMax-Text-01",
+        max_tokens: 2048,
+        messages,
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => "");
+    throw new Error(`MiniMax API error ${response.status}: ${errText}`);
+  }
+
+  const data = (await response.json()) as {
+    choices?: Array<{ messages?: Array<{ type: string; text?: string }> }>;
+  };
+
+  const choice = data.choices?.[0];
+  const msg = choice?.messages?.find((m) => m.type === "text");
+  if (!msg?.text) throw new Error("MiniMax 返回内容为空");
+
+  return msg.text;
+}
+
+// ============================================================
 // 辅助函数
 // ============================================================
 
@@ -240,12 +309,21 @@ function parseFormData(formData: FormData) {
   };
 }
 
-function validateFields(f: ReturnType<typeof parseFormData> & { image: File | null }): string | null {
+function validateFields(
+  f: ReturnType<typeof parseFormData> & { image: File | null }
+): string | null {
   if (!f.ageStage || !["kitten", "adult", "senior"].includes(f.ageStage))
     return "ageStage 必须是 kitten、adult 或 senior";
   if (!f.furLength || !["short", "medium", "long"].includes(f.furLength))
     return "furLength 必须是 short、medium 或 long";
-  const scores = [f.friendliness, f.shyness, f.activity, f.likesHolding, f.vocal, f.destructive];
+  const scores = [
+    f.friendliness,
+    f.shyness,
+    f.activity,
+    f.likesHolding,
+    f.vocal,
+    f.destructive,
+  ];
   for (const s of scores) {
     if (isNaN(s) || s < 1 || s > 5) return "评分字段必须在 1-5 之间";
   }
@@ -258,12 +336,28 @@ async function fileToBase64(file: File): Promise<string> {
 }
 
 function extractJSON(text: string): Record<string, unknown> {
-  try { return JSON.parse(text); } catch { /* ignore */ }
+  try {
+    return JSON.parse(text);
+  } catch {
+    /* ignore */
+  }
   const m = text.match(/```(?:json)?\s*([\s\S]*?)```/);
-  if (m) { try { return JSON.parse(m[1].trim()); } catch { /* ignore */ } }
+  if (m) {
+    try {
+      return JSON.parse(m[1].trim());
+    } catch {
+      /* ignore */
+    }
+  }
   const i = text.indexOf("{");
   const j = text.lastIndexOf("}");
-  if (i !== -1 && j !== -1 && j > i) { try { return JSON.parse(text.slice(i, j + 1)); } catch { /* ignore */ } }
+  if (i !== -1 && j !== -1 && j > i) {
+    try {
+      return JSON.parse(text.slice(i, j + 1));
+    } catch {
+      /* ignore */
+    }
+  }
   return { __raw: text };
 }
 
@@ -299,13 +393,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: validationError }, { status: 400 });
   }
 
-  // 3. 检查 API Key — 有则用 AI，无则用规则引擎
-  const apiKey = process.env.ANTHROPIC_API_KEY;
+  // 3. 无 API Key → 本地规则引擎；有 API Key → MiniMax AI
+  const apiKey = process.env.MINIMAX_API_KEY;
   let result: CatPersonalityResponse;
 
   if (!apiKey) {
-    // Fallback: 本地规则引擎（无需 API Key，直接可用）
-    console.info("[cat-personality] 未配置 ANTHROPIC_API_KEY，使用本地规则引擎");
+    console.info(
+      "[cat-personality] 未配置 MINIMAX_API_KEY，使用本地规则引擎"
+    );
     result = analyzeByRules(
       fields.friendliness,
       fields.shyness,
@@ -316,7 +411,7 @@ export async function POST(request: NextRequest) {
       fields.furLength
     );
   } else {
-    // 真实 AI 模式
+    // MiniMax AI 模式
     let imageBase64: string;
     let mimeType: string;
     try {
@@ -343,55 +438,46 @@ export async function POST(request: NextRequest) {
 
 请结合照片中的视觉特征和上述行为问卷，综合分析这只猫的性格。`;
 
-    const client = new Anthropic({ apiKey });
     let rawResponse = "";
-
     try {
-      const message = await client.messages.create({
-        model: "claude-sonnet-4-7-20250514",
-        max_tokens: 2048,
-        system: SYSTEM_PROMPT,
-        messages: [
-          {
-            role: "user",
-            content: [
-              {
-                type: "image",
-                source: {
-                  type: "base64",
-                  media_type: mimeType as "image/jpeg" | "image/png" | "image/gif" | "image/webp",
-                  data: imageBase64,
-                },
-              },
-              { type: "text", text: userPrompt },
-            ],
-          },
-        ],
-      });
-      rawResponse = message.content[0].type === "text" ? message.content[0].text : "";
+      rawResponse = await callMiniMaxAPI(imageBase64, mimeType, userPrompt);
     } catch (err) {
-      console.error("[cat-personality] Anthropic API 调用失败:", err);
+      console.error("[cat-personality] MiniMax API 调用失败:", err);
       return NextResponse.json(
-        { error: `AI 分析失败: ${err instanceof Error ? err.message : "未知错误"}` },
+        {
+          error: `AI 分析失败: ${err instanceof Error ? err.message : "未知错误"}`,
+        },
         { status: 502 }
       );
     }
 
     if (!rawResponse.trim()) {
-      return NextResponse.json({ error: "AI 返回内容为空，请稍后重试" }, { status: 502 });
+      return NextResponse.json(
+        { error: "AI 返回内容为空，请稍后重试" },
+        { status: 502 }
+      );
     }
 
     const extracted = extractJSON(rawResponse);
     if ("__raw" in extracted) {
-      console.error("[cat-personality] 无法解析 AI 返回为 JSON，原始内容:", rawResponse);
-      return NextResponse.json({ error: "AI 返回格式异常，请稍后重试" }, { status: 502 });
+      console.error(
+        "[cat-personality] 无法解析 AI 返回为 JSON，原始内容:",
+        rawResponse
+      );
+      return NextResponse.json(
+        { error: "AI 返回格式异常，请稍后重试" },
+        { status: 502 }
+      );
     }
 
     result = extracted as unknown as CatPersonalityResponse;
 
     if (!result.basic_summary || !result.analysis) {
       console.error("[cat-personality] AI 返回字段不完整:", result);
-      return NextResponse.json({ error: "AI 返回数据结构异常，请稍后重试" }, { status: 502 });
+      return NextResponse.json(
+        { error: "AI 返回数据结构异常，请稍后重试" },
+        { status: 502 }
+      );
     }
   }
 
