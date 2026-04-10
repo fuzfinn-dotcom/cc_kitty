@@ -55,7 +55,7 @@ export default function Home() {
             </Button>
           </Link>
           <Link href="/test">
-            <Button size="lg" variant="outline" className="text-base px-8 py-6 rounded-full shadow-sm hover:shadow-md transition-all">
+            <Button size="lg" className="text-base px-8 py-6 rounded-full shadow-lg hover:shadow-xl transition-all">
               <Sparkles className="w-5 h-5 mr-2" />
               MBTI 测试
             </Button>

@@ -58,9 +58,24 @@ export interface CatAnalysisResult {
   funLine?: string;
   // 图片分析结论
   visionResult?: VisionResult;
-  // 增强版字段（照片分析新增）
-  observation?: string;
+  // 升级版字段（五段结构）
+  currentState?: string;
+  tendency?: string;
   personality?: string;
+  interactionGuide?: {
+    do: string[];
+    avoid: string[];
+    calmDown: string[];
+    summary: string;
+  };
+  sourceCredibility?: {
+    photo: number;
+    traits: number;
+    customInfo: number;
+    note: string;
+  };
+  // 旧版兼容字段
+  observation?: string;
   adjustment?: string;
   detail?: string;
 }

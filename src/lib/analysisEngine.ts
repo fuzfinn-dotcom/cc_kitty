@@ -1,14 +1,12 @@
 /**
- * 猫咪性格分析引擎（本地规则引擎）
- *
- * 输入：CatAnalysisInput（照片观察 + traits + 用户描述）
- * 输出：CatAnalysisReport（四段结构化报告）
+ * 猫咪性格分析引擎（本地规则引擎）- 升级版
  *
  * 设计原则：
- * - observation：只描述视觉看到的，不下结论
- * - personality：基于 traits 扩展为"结论+行为+场景"，必须带不确定性
- * - adjustment：结合用户描述修正，有冲突时解释原因
- * - advice：行为级具体建议，禁止泛化
+ * - 严格区分「从照片直接看到的」和「推测的」
+ * - 第一层：客观观察（姿态/眼神/情绪），不下结论
+ * - 第二层：倾向推测，带「可能」「更偏向」等不确定性表述
+ * - 第三层：综合画像，基于问答给出更稳定的性格判断
+ * - 所有文案自然、丰富，避免模板感
  */
 
 import type {
@@ -16,470 +14,376 @@ import type {
   PhotoObservation,
   CatAnalysisInput,
   CatAnalysisReport,
+  InteractionGuide,
+  SourceCredibility,
 } from "@/types/analysis";
 
 // ─── 工具函数 ───────────────────────────────────────────────
-
-const clamp = (n: number, min: number, max: number) =>
-  Math.min(Math.max(n, min), max);
 
 function pick<T>(arr: T[]): T {
   return arr[Math.floor(Math.random() * arr.length)];
 }
 
-function pickN<T>(arr: T[], n: number): T[] {
-  const shuffled = [...arr].sort(() => Math.random() - 0.5);
-  return shuffled.slice(0, n);
+function clamp(n: number, min = 1, max = 5) {
+  return Math.min(Math.max(n, min), max);
 }
 
-function map5(
-  v: number,
-  mappings: { low: string; mid: string; high: string }
-): string {
-  if (v <= 2) return mappings.low;
-  if (v <= 3) return mappings.mid;
-  return mappings.high;
-}
+// ─── 第一层：当前状态观察 ──────────────────────────────────
 
-// ─── observation 生成 ──────────────────────────────────────
-
-function buildObservation(
-  photo: string | null,
-  photoObs: PhotoObservation | null,
-  traits: CatTraits
-): string {
-  if (!photoObs?.confidence || photoObs.confidence < 0.4) {
-    return `从照片来看，画面主体不够清晰，难以提取具体的视觉特征。结合它的行为表现，大概可以推断它的毛发属于中等类型，年龄在成猫范围内。`;
+/**
+ * 仅描述照片中直接可见的信息：姿态、眼神、耳朵/尾巴/身体状态、当前情绪
+ * 不做任何性格结论，只做客观描述
+ */
+function buildCurrentState(photoObs: PhotoObservation | null): string {
+  if (!photoObs || photoObs.confidence < 0.3) {
+    return `从上传的照片来看，画面比较模糊或主体不够突出，难以提取有效的视觉信息。建议结合日常观察来判断它的行为习惯。`;
   }
 
   const parts: string[] = [];
 
-  // 毛发和体型
   const furMap: Record<string, string> = {
-    short: "短毛",
-    medium: "中毛",
-    long: "长毛",
-    uncertain: "不确定长度",
+    short: "短毛", medium: "中毛", long: "长毛", uncertain: "毛发长度不明显",
   };
   const bodyMap: Record<string, string> = {
-    skinny: "略显瘦削",
-    normal: "体型匀称",
-    chubby: "略显圆润",
-    uncertain: "体态不确定",
+    skinny: "体型偏瘦，骨骼轮廓较为分明",
+    normal: "体型匀称，体态健康",
+    chubby: "体型偏圆润，看起来比较富态",
+    uncertain: "体态特征不够明显",
   };
 
   if (photoObs.furLength !== "uncertain") {
-    parts.push(`毛发为${furMap[photoObs.furLength]}类型，${bodyMap[photoObs.bodyCondition] || "体态正常"}。`);
+    parts.push(`毛发看起来是${furMap[photoObs.furLength]}。`);
+  }
+  if (photoObs.bodyCondition !== "uncertain") {
+    parts.push(bodyMap[photoObs.bodyCondition] + "。");
   }
 
-  // 花色
   if (photoObs.primaryColor && photoObs.primaryColor !== "不确定") {
     const patternMap: Record<string, string> = {
-      solid: "纯色",
-      tabby: "虎斑纹",
-      spotted: "斑点",
-      bicolor: "双色",
-      calico: "三花",
-      uncertain: "",
+      solid: "纯色", tabby: "虎斑纹", spotted: "斑点", bicolor: "双色", calico: "三花", uncertain: "",
     };
-    const pattern = photoObs.colorPattern !== "uncertain" ? patternMap[photoObs.colorPattern] : "";
+    const pattern = patternMap[photoObs.colorPattern] ?? "";
     parts.push(
-      `主要毛色为${photoObs.primaryColor}${pattern ? `（${pattern}花纹）` : ""}。`
+      `主要毛色为${photoObs.primaryColor}${pattern ? `，${pattern}花纹` : ""}。`
     );
   }
 
-  // 年龄
+  const exprMap: Record<string, string> = {
+    relaxed: "表情放松，眉头自然舒展",
+    alert: "眼神警觉，瞳孔放大，注意力集中在某处",
+    curious: "表情带着好奇，耳朵微微前倾",
+    anxious: "表情略显紧绷，眉间有轻微皱起",
+    uncertain: "面部表情难以判断",
+  };
+  if (photoObs.faceExpression !== "uncertain") {
+    parts.push(`面部表情呈现${exprMap[photoObs.faceExpression]}。`);
+  }
+
+  const eyeMap: Record<string, string> = {
+    open: "眼睛完全睁开，视野打开状态",
+    half_closed: "眼睛半闭，比较放松的状态",
+    closed: "眼睛闭合，可能正在休息或很放松",
+    uncertain: "眼睛状态难以分辨",
+  };
+  if (photoObs.eyeState !== "uncertain") {
+    parts.push(eyeMap[photoObs.eyeState] + "。");
+  }
+
   const ageMap: Record<string, string> = {
-    kitten: "幼猫阶段",
-    adult: "成年猫",
-    senior: "老年猫阶段",
-    uncertain: "年龄特征不太明显",
+    kitten: "外观判断偏幼猫阶段",
+    adult: "外观判断为成年猫",
+    senior: "外观判断偏老年猫",
+    uncertain: "年龄段特征不够明显",
   };
   if (photoObs.ageGroup !== "uncertain") {
-    parts.push(`从外观判断属于${ageMap[photoObs.ageGroup]}。`);
+    parts.push(ageMap[photoObs.ageGroup] + "。");
   }
 
-  // 表情和眼神
-  const exprMap: Record<string, string> = {
-    relaxed: "表情放松自然",
-    alert: "眼神警觉",
-    curious: "表情好奇",
-    anxious: "表情略显紧张",
-    uncertain: "表情难以判断",
-  };
-  const eyeMap: Record<string, string> = {
-    open: "眼睛睁大",
-    half_closed: "眼睛半闭",
-    closed: "眼睛闭合",
-    uncertain: "眼神状态不确定",
-  };
-
-  if (photoObs.faceExpression !== "uncertain" || photoObs.eyeState !== "uncertain") {
-    const expr = exprMap[photoObs.faceExpression] ?? "";
-    const eye = eyeMap[photoObs.eyeState] ?? "";
-    if (expr || eye) {
-      parts.push(`整体呈现${expr}${eye && expr ? "，" : ""}${eye}的状态。`);
-    }
-  }
-
-  // 照片质量备注
-  if (photoObs.confidence < 0.7) {
-    parts.push(
-      `需要说明的是，这张照片的置信度不高，部分判断可能存在偏差，建议结合日常观察参考。`
-    );
+  if (photoObs.confidence < 0.6) {
+    parts.push(`需要注意的是，当前照片的识别置信度不高，部分判断可能存在偏差，建议结合日常行为观察参考。`);
   }
 
   return parts.join("") || "从照片来看，画面特征不够明显，建议结合日常行为观察来判断。";
 }
 
-// ─── personality 生成 ──────────────────────────────────────
+// ─── 第二层：性格倾向推测 ─────────────────────────────────
 
-type Sentence = string;
+/**
+ * 基于照片信息和行为线索，推测性格倾向
+ * 必须使用「可能」「更偏向」「有一定概率」等表述
+ * 不对长期性格做绝对判断
+ */
+function buildTendency(
+  photoObs: PhotoObservation | null,
+  traits: CatTraits
+): string {
+  const lines: string[] = [];
+
+  if (photoObs?.faceExpression !== "uncertain" || photoObs?.eyeState !== "uncertain") {
+    const expr = photoObs?.faceExpression ?? "uncertain";
+    const eye = photoObs?.eyeState ?? "uncertain";
+
+    if (expr === "relaxed" && eye === "half_closed") {
+      lines.push(
+        `从表情和眼神来看，它当前处于一个比较放松的状态。这种姿态在熟悉的环境中最常见，说明它对周围有一定的信任感。`
+      );
+    } else if (expr === "alert" || eye === "open") {
+      lines.push(
+        `它的眼神处于警觉状态，瞳孔放大，耳朵可能也竖起来在感知周围。这可能是因为环境中有新动静，也可能只是它的日常警觉反应——单从照片很难判断是持续性的紧张还是短暂的反应。`
+      );
+    } else if (expr === "curious") {
+      lines.push(
+        `它的表情带着明显的好奇，耳朵前倾，说明它对当前环境中的某样东西感兴趣。这类猫通常对新鲜事物有较强的探索欲。`
+      );
+    } else if (expr === "anxious") {
+      lines.push(
+        `它的表情略显紧绷，可能对当前环境有所警惕。需要说明的是，这种紧张可能来自照片拍摄时的特定情境，不一定代表它长期处于这种状态。`
+      );
+    }
+  }
+
+  if (photoObs && photoObs.bodyCondition !== "uncertain") {
+    if (photoObs.bodyCondition === "chubby") {
+      lines.push(
+        `它的体型偏圆润，这通常意味着它生活比较安稳、食欲良好、活动量适中。但圆脸猫也可能是天生骨架问题，不能据此判断它的活跃程度。`
+      );
+    } else if (photoObs.bodyCondition === "skinny") {
+      lines.push(
+        `它的体型偏瘦，这可能意味着它活动量比较大，或者新陈代谢较快。但也可能是它正处于成长阶段或者天生体型。`
+      );
+    }
+  }
+
+  const highCling = traits.clinginess >= 4;
+  const lowCling = traits.clinginess <= 2;
+  const highCur = traits.curiosity >= 4;
+  const lowCur = traits.curiosity <= 2;
+
+  if (highCling && !photoObs) {
+    lines.push(
+      `根据你描述的行为，它对人的依赖程度偏高。这种猫通常会更主动地寻找主人的位置，在有安全感的时候会表现得更放松。`
+    );
+  }
+
+  if (lowCling && !photoObs) {
+    lines.push(
+      `根据你描述的行为，它更偏向独立型。它不会刻意追随主人，但也不代表它不在乎你——只是它的陪伴方式更倾向于「在同一空间各自待着」。`
+    );
+  }
+
+  if (highCur) {
+    lines.push(
+      `它的好奇心评分偏高，这意味着它更可能对环境中的新变化迅速做出反应。新东西的出现、陌生的声音，都可能引起它的注意。`
+    );
+  }
+
+  if (lowCur) {
+    lines.push(
+      `它对新鲜事物的兴趣评分不高，说明它更偏向稳定和熟悉的环境。它对生活中的变化反应会比较平淡，不像高好奇心的猫那样对新东西充满探索欲。`
+    );
+  }
+
+  if (!photoObs || photoObs.confidence < 0.4) {
+    lines.push(
+      `从照片来看，能提取的有效信息有限。以上判断主要基于你提供的行为描述，照片仅作参考。`
+    );
+  }
+
+  return lines.length > 0
+    ? lines.join("\n\n")
+    : "从当前照片来看，能提取的性格线索有限，建议结合日常行为观察来更准确地了解它。";
+}
+
+// ─── 第三层：综合性格画像 ────────────────────────────────
 
 function buildPersonality(traits: CatTraits): string {
-  const lines: Sentence[] = [];
-
-  // ── 黏人/独立性 ──
-  const clinginess = traits.clinginess; // 1-5
-  if (clinginess >= 4) {
-    lines.push(
-      `它对人的依赖感比较明显。当你在家里走动时，它大概率会跟在后面；你停下来，它就找个近一点的地方待着。`
-    );
-    lines.push(
-      `这种猫不太能接受长时间被忽略。如果你忙别的事，它可能会主动过来用各种方式引起你的注意——蹭腿、叫、或者直接趴到你正在用的东西上。`
-    );
-    lines.push(
-      `但要注意的是，它虽然黏人，但不一定喜欢被抱。更多时候它只是想待在离你近的地方，而不是被你抱着。`
-    );
-  } else if (clinginess <= 2) {
-    lines.push(
-      `它和人保持一种温和的距离感。你在房间里，它不会刻意跟着，但也不会躲起来——更多是各做各的事。`
-    );
-    lines.push(
-      `这类猫的陪伴方式更像「我在你附近，但不打扰你」。你叫它，它可能只是动动耳朵回应一下，但不会特意过来。`
-    );
-    lines.push(
-      `这不代表它不在乎你，只是它的表达方式比较内敛。对它来说，能看到你在就已经够了。`
-    );
-  } else {
-    lines.push(
-      `它对人的态度属于中间类型——会关注你的动向，但不会时时刻刻黏着。你在，它安心；你忙，它也能自己待着。`
-    );
-    lines.push(
-      `很多时候它会在你附近找个位置待着，默默观察你在做什么，但不会主动打扰你的节奏。`
-    );
-    lines.push(
-      `如果你主动叫它或者示意，它会过来，但不会太热情。总体来说，它是那种「你来我欢迎，你忙我自己玩」的类型。`
-    );
-  }
-
-  // ── 活跃/精力 ──
-  const activity = traits.activity;
-  if (activity >= 4) {
-    lines.push(
-      `它的精力相当旺盛。白天家里安静的时候，你可能会发现它自己跑来跑去，或者对各种小动静特别敏感。`
-    );
-    lines.push(
-      `这种活跃不一定是破坏性的。它可能只是在消耗过剩的精力——跑酷、扑影子、追虫子，都是它释放能量的方式。`
-    );
-    lines.push(
-      `如果你没有给它安排足够的活动，它很可能会自己找事情做。到时候你觉得它在「捣乱」，其实只是精力没地方去。`
-    );
-  } else if (activity <= 2) {
-    lines.push(
-      `它的日常节奏偏慢。大多数时候你看到它，它都在休息或者发呆，不会主动制造动静。`
-    );
-    lines.push(
-      `这类猫对环境的要求也相对稳定。它不喜欢家里突然变得很吵或者有很多变化。对它来说，舒服比新鲜更重要。`
-    );
-    lines.push(
-      `但要注意的是，长期不爱动不一定是好事。如果它突然某天开始满屋子跑，或者行为明显变化，可能是环境里有什么让它不安的东西。`
-    );
-  } else {
-    lines.push(
-      `它的活动水平属于正常范围。该安静的时候安静，该跑酷的时候也会跑几圈，节奏感还不错。`
-    );
-    lines.push(
-      `它能自己平衡休息和活跃。你在的时候它可能更活跃一些，你不在的时候它会自己找事情打发时间。`
-    );
-  }
-
-  // ── 好奇心 ──
-  const curiosity = traits.curiosity;
-  if (curiosity >= 4) {
-    lines.push(
-      `它对新鲜事物的反应很直接。一个新袋子、一只箱子、一个你没注意到的角落——它都可能第一时间凑过去看看。`
-    );
-    lines.push(
-      `这种好奇不只是看看而已。它会闻、会伸爪子试探、会把东西拨来拨去，直到它搞清楚这是什么。`
-    );
-    lines.push(
-      `你在家里放个新东西，它可能是家里第一个发现的。如果你发现家里什么东西被它翻动过了，不要惊讶，它只是在满足自己的好奇心。`
-    );
-  } else if (curiosity <= 2) {
-    lines.push(
-      `它对环境里的新鲜事物反应比较平淡。新东西放在那里，它可能会多看两眼，但不会刻意凑过去研究。`
-    );
-    lines.push(
-      `这类猫更喜欢自己熟悉的东西和固定的节奏。它对「熟悉」的需求大于对「新鲜」的需求。`
-    );
-    lines.push(
-      `这不是说它没有感知能力，而是它选择把注意力放在更重要的事情上——比如睡觉、观察人，或者待在它觉得最舒服的位置。`
-    );
-  } else {
-    lines.push(
-      `它对新鲜事物的态度比较适中。看到新东西会好奇一下，但通常过一会儿就没兴趣了。`
-    );
-    lines.push(
-      `它更愿意把精力放在它觉得有价值的事情上，比如固定的巡视时间、固定的休息位置，这些都是它生活里优先级更高的部分。`
-    );
-  }
-
-  // ── 适应力 ──
-  const adaptability = traits.adaptability;
-  if (adaptability >= 4) {
-    lines.push(
-      `它对环境变化的适应能力比较强。家里来了客人、重新布置过东西、或者有其他变化，它通常能较快调整过来。`
-    );
-    lines.push(
-      `这种适应力也体现在它的日常节奏里。它的作息不一定特别固定，但它能接受变化，不会因为一点小变化就表现出不安。`
-    );
-    lines.push(
-      `如果你经常需要家里有变化，或者经常有客人来，这类猫可能更能接受这种生活方式。`
-    );
-  } else if (adaptability <= 2) {
-    lines.push(
-      `它对环境变化比较敏感。家里换了布置、来了陌生人、有新的味道——这些都可能引起它的注意甚至不安。`
-    );
-    lines.push(
-      `这类猫的生活最好保持相对稳定。固定的作息、固定的物品位置、固定的休息区域，这些对它的情绪稳定很重要。`
-    );
-    lines.push(
-      `如果你发现它在某个变化之后突然变得紧张或者躲起来，不需要过度干预。给它一点时间，它会慢慢接受这个变化。`
-    );
-  } else {
-    lines.push(
-      `它对环境变化的反应属于中等。明显的大变化它会有反应，但不会过度紧张；小的变化它可能完全不受影响。`
-    );
-    lines.push(
-      `它能接受一定程度的变化，但也有自己的偏好底线。超过这个底线，它可能需要一点时间来适应。`
-    );
-  }
-
-  return lines.join("\n\n");
-}
-
-// ─── adjustment 生成 ────────────────────────────────────────
-
-function buildAdjustment(
-  traits: CatTraits,
-  customInfo: string | null | undefined
-): string {
-  if (!customInfo || customInfo.trim().length < 5) {
-    return "你没有提供额外的文字描述，以上分析基于照片观察和行为问卷综合得出。如果有更多想补充的，可以在下次分析时填写。";
-  }
-
   const lines: string[] = [];
-  const desc = customInfo.trim();
+  const { clinginess, activity, curiosity, adaptability } = traits;
 
-  lines.push(
-    `你描述了：${desc}`
-  );
+  if (clinginess >= 4) {
+    if (activity >= 4) {
+      lines.push(
+        `它是一只对人非常热情、精力也很充沛的猫。你在家的时候，它大概率不会让你安静地待着——它会想尽办法参与你的每件事。`
+      );
+      lines.push(
+        `这种猫的粘人不是那种安静地待在旁边的粘，而是一种需要「被看见」的粘。你在哪个房间，它就想在哪个房间；你做件事，它就想知道你在做什么。`
+      );
+      lines.push(
+        `它也很可能是家里最活跃的成员。跑酷、扑咬玩具、在家里巡视——它的精力似乎永远用不完。即使你累了，它可能还在期待下一轮互动。`
+      );
+    } else if (activity <= 2) {
+      lines.push(
+        `它是一只喜欢安静陪伴的猫。你在的时候它会找个离你近的地方待着，不一定非要互动，但需要知道你在。`
+      );
+      lines.push(
+        `这种猫的粘人方式比较温和。它不会大声叫或者扑过来，而是用一种很轻的方式表达需求——蹭一下你的腿、在你旁边躺下来、或者用眼神跟着你。`
+      );
+      lines.push(
+        `它对环境的要求是稳定和安静。它不喜欢被过度打扰，也不喜欢环境有太大变化。对它来说，舒服比新鲜更重要。`
+      );
+    } else {
+      lines.push(
+        `它的粘人程度比较高，但同时也有自己的节奏。你在的时候它会待在你附近，你忙的时候它也能自己待着。`
+      );
+      lines.push(
+        `它会用很轻的方式确认你的存在——可能只是在你脚边绕一下，或者在你能看到的地方找个位置躺下来。它不需要你时刻关注，但需要知道你还在。`
+      );
+      lines.push(
+        `这类猫的互动需求比较平衡。它不会因为你的冷淡而焦虑，但也不会完全忽视你。找到你们都觉得舒服的相处节奏就好。`
+      );
+    }
+  } else if (clinginess <= 2) {
+    if (activity >= 4) {
+      lines.push(
+        `它是一只独立性很强、同时精力也很旺盛的猫。它有自己的生活节奏，不怎么依赖你的关注，但也不代表它不在乎你。`
+      );
+      lines.push(
+        `它更倾向于用「一起待着」代替「被抱着」或者「被关注」。你做你的事，它做它的事，但你们在同一个空间里。这种陪伴方式对它的性格来说刚刚好。`
+      );
+      lines.push(
+        `它的活跃更多是一种自我消耗的需求。它需要活动，需要玩耍，但这些不需要你来主导——它自己能玩得很开心。如果你能每天陪它互动一两次，它会很满足。`
+      );
+    } else if (activity <= 2) {
+      lines.push(
+        `它是一只非常安静、独立、对环境要求不高的猫。它不会主动寻求关注，也不怎么需要互动——你不在它可能完全不在意，你回来了它也只是动动耳朵。`
+      );
+      lines.push(
+        `这种猫的陪伴方式最佛系。它就在那里，不远不近。你叫它它可能动动耳朵，你靠近它可能走开，但过一会儿它又会回到离你不远的地方。`
+      );
+      lines.push(
+        `它最适合那种希望猫比较安静、不会打扰主人生活的家庭。它能自己安排时间，自己找地方休息，不需要太多操心。但前提是你能接受这种距离感。`
+      );
+    } else {
+      lines.push(
+        `它是一只独立性较强、但也不是完全不在乎主人的猫。它和你的关系更像「室友」——在同一空间里各自生活，偶尔交集。`
+      );
+      lines.push(
+        `它不会主动求抱求摸，但也不会躲避你的接近。当你主动和它互动的时候，它会选择接受或者拒绝——它有自己的边界感。`
+      );
+      lines.push(
+        `这种猫的日常很稳定。它有自己固定的作息、固定的休息位置、固定的巡视路线。它不需要你改变自己去配合它，你也不需要刻意为它做什么。`
+      );
+    }
+  } else {
+    if (curiosity >= 4) {
+      lines.push(
+        `它是一只对周围世界充满好奇的猫，同时也有一定的社交需求。它不会过度粘人，但也不会完全忽视你——它更倾向于在你附近观察和参与。`
+      );
+      lines.push(
+        `这种猫喜欢「知道发生了什么」。你在家里换个布置、带回个新东西、或者做个它没见过的事——它一定会在现场。`
+      );
+    } else if (adaptability <= 2) {
+      lines.push(
+        `它是一只慢热、敏感的猫，对环境的变化反应比较明显。它需要更长的时间来适应新的人、新的东西、新的环境。`
+      );
+      lines.push(
+        `这种猫的生活需要一定的规律性。它有自己固定的习惯和偏好，大的变化会让它不安。但一旦它认定某样东西是安全的，它会对它产生很强的依赖。`
+      );
+    } else {
+      lines.push(
+        `它的性格比较平衡，没有特别极端的倾向。它能自己待着也能和你互动，能接受一定的环境变化也能感知风险。`
+      );
+      lines.push(
+        `这种猫是最容易相处的类型之一。它不会给你带来太多挑战，但也不会让你觉得它很无聊。它的性格有足够的弹性，能适应不同的生活节奏。`
+      );
+    }
+  }
 
-  // 简单的关键词冲突检测
-  const lowClinginessKw = ["独立", "高冷", "不理人", "自己待着", "不黏人", "冷淡"];
-  const highClinginessKw = ["黏人", "总跟着", "要抱", "粘人", "爱蹭", "亲近"];
-  const lowActivityKw = ["安静", "不闹", "爱睡觉", "很乖", "很懒", "不发疯"];
-  const highActivityKw = ["闹", "跑酷", "拆家", "好动", "活跃", "不停"];
-  const lowCuriosityKw = ["不好奇", "不感兴趣", "淡定", "无所谓"];
-  const highCuriosityKw = ["好奇", "什么都看", "爱研究", "东闻闻"];
-
-  const hasLowCling = lowClinginessKw.some((k) => desc.includes(k));
-  const hasHighCling = highClinginessKw.some((k) => desc.includes(k));
-  const hasLowAct = lowActivityKw.some((k) => desc.includes(k));
-  const hasHighAct = highActivityKw.some((k) => desc.includes(k));
-  const hasLowCur = lowCuriosityKw.some((k) => desc.includes(k));
-  const hasHighCur = highCuriosityKw.some((k) => desc.includes(k));
-
-  if (hasLowCling && traits.clinginess >= 4) {
+  if (activity >= 4 && curiosity >= 4) {
     lines.push(
-      `你描述它比较独立，但问卷里它的亲人程度偏高。这里可能存在一个差异：它可能在你面前表现得比较黏人，但在陌生环境或者面对不熟的人时，确实会偏向独立。这是一个正常的两面性。`
-    );
-  } else if (hasHighCling && traits.clinginess <= 2) {
-    lines.push(
-      `你描述它很黏人，但问卷结果显示它的亲人程度偏低。一种可能的解释是，它在特定时刻（比如你刚回家时）会表现得很热情，但日常相处中它也能接受自己待着。这两种并不矛盾。`
+      `它的捕猎本能可能比较强。在家里它可能会追逐虫子、扑咬移动的物体、或者对任何看起来像猎物的东西产生兴趣。提供足够的捕猎类玩具对它是必要的。`
     );
   }
 
-  if (hasHighAct && traits.activity <= 2) {
+  if (adaptability <= 2) {
     lines.push(
-      `你觉得它很闹，但问卷里活跃程度偏低。它可能在某些时段特别活跃（比如你刚回家的时候），但在其他时间很安静。这种时段差异是正常的，不代表你的观察有误。`
-    );
-  } else if (hasLowAct && traits.activity >= 4) {
-    lines.push(
-      `你觉得它很安静，但问卷里活跃程度偏高。它可能平时在家里跑酷，但有你在的时候就变得安静——因为你就是它最大的「刺激源」。它只是选择了不同的活跃方式。`
-    );
-  }
-
-  if (hasHighCur && traits.curiosity <= 2) {
-    lines.push(
-      `你注意到它对很多东西都感兴趣，但问卷里好奇心评分不高。它可能对某些特定类型的事物特别感兴趣，但对其他的不感兴趣。好奇心是分领域的。`
-    );
-  }
-
-  if (lines.length === 1) {
-    lines.push(
-      `综合你的描述和问卷数据，两者的方向基本一致。以下建议会结合你提供的具体情况进行调整。`
+      `它在陌生环境或面对陌生人时可能需要更长的适应时间。如果家里有客人来访，最好让它自己选择是否出来——强迫它只会让它更紧张。`
     );
   }
 
   return lines.join("\n\n");
 }
 
-// ─── detail 生成 ────────────────────────────────────────────
+// ─── 相处指南 ─────────────────────────────────────────────
 
-function buildDetail(traits: CatTraits): string {
-  const candidates: string[] = [];
+function buildInteractionGuide(traits: CatTraits): InteractionGuide {
+  const { clinginess, activity, curiosity, adaptability } = traits;
 
-  if (traits.clinginess >= 4) {
-    candidates.push(
-      `它不会用很大声的方式叫你，而是用一种很轻的、持续的蹭腿或者在你面前走来走去的方式，让你知道它想要你的注意。`
-    );
-    candidates.push(
-      `当你打电话、看视频、或者专注做某件事的时候，它可能会在你旁边找个位置躺下来，时不时看你一眼，确认你还在。`
-    );
-  } else if (traits.clinginess <= 2) {
-    candidates.push(
-      `它不会主动跳到你身上或者追着你。它更习惯在同一个空间里各自待着，但会通过不动声色的方式感知你的存在。`
-    );
-    candidates.push(
-      `如果你突然从它的视线里消失，比如去了另一个房间，它可能不会立刻来找你，但会过一会儿起来换个位置——通常是一个能看到你的位置。`
-    );
+  const doList: string[] = [];
+  const avoidList: string[] = [];
+  const calmDownList: string[] = [];
+  let summary = "";
+
+  if (clinginess >= 4) {
+    doList.push("当它主动来找你的时候，给一个简短的回应——轻声叫它的名字，或者拍一拍旁边的位置");
+    doList.push("离家和回来的时候给它一个简单的招呼，不需要太长时间，让它知道你出去了、回来了");
+    avoidList.push("突然性地长时间冷落它，比如一整天不理会它然后突然又很热情");
+    avoidList.push("在它需要你的时候故意忽视它——它能感知到你的态度变化");
+    calmDownList.push("用低沉平和的声音和它说话，同时轻轻挠它的下巴或者抚摸它的头部");
+    summary = "它的情感需求比较高，需要你给予定期的确认和回应。";
+  } else if (clinginess <= 2) {
+    doList.push("让它主动靠近你，不要主动追着它或者强行抱它");
+    doList.push("和它待在同一个空间里各自做事，不刻意互动也不刻意回避");
+    avoidList.push("强行抱起它或者限制它的行动——这会让它产生压力");
+    avoidList.push("过度关注它，比如一直盯着它看或者一直叫它的名字");
+    calmDownList.push("给它一个可以独处的安全空间，然后安静地待在附近就好");
+    summary = "它需要距离感和边界感，尊重它的独立性会让它更信任你。";
   } else {
-    candidates.push(
-      `它可能在某些时刻特别粘人，但在另外一些时刻又完全不理你。这种摇摆是正常的，不代表它不喜欢你了。`
-    );
-    candidates.push(
-      `它会用一种很轻的方式表达它的需求——可能只是在你附近待着，或者在你脚边绕一下就走。它不是在撒娇，是在告诉你它在那里。`
-    );
+    doList.push("根据它的信号来决定互动程度——它靠近你就回应，它走开你就停止");
+    doList.push("每天安排几次简短的互动时间，比如用逗猫棒陪它玩一会儿");
+    avoidList.push("要么完全不理它，要么又过度关注它——稳定的节奏对它最重要");
+    avoidList.push("在它不想被摸的时候强行摸它");
+    calmDownList.push("用正常的语气和它说话，给它一点时间自己调整");
+    summary = "它的需求比较平衡，找到双方都舒服的相处节奏最重要。";
   }
 
-  if (traits.activity >= 4) {
-    candidates.push(
-      `它跑酷的时间点通常比较固定——很多时候是在你快要睡觉或者刚睡醒的时候。如果你发现它在深夜特别活跃，那是它的正常节奏。`
-    );
-  } else if (traits.activity <= 2) {
-    candidates.push(
-      `它有一个特别喜欢的休息位置，而且可能不止一个。如果它认定了一个地方，只要那个地方没有被改变，它会一直用。`
-    );
+  if (activity >= 4) {
+    doList.push("每天安排至少两次、每次十五分钟以上的互动游戏，在它精力最旺盛的时段进行");
+    doList.push("提供可以自己玩的玩具，比如电动逗猫玩具、益智喂食器，让它在你不在的时候也有事可做");
+    avoidList.push("忽略它的活动需求——精力没有消耗的活跃猫更容易出现行为问题");
+    avoidList.push("用手脚直接和它玩捕猎游戏，这会让它养成咬人的习惯");
+    calmDownList.push("在它特别兴奋的时候用玩具引导它消耗精力，而不是用手直接制止");
+    if (!summary) summary = "它的精力需要被引导，给它足够的活动出口是关键。";
+    else summary += "另外，它的精力比较旺盛，记得每天陪它消耗一下。";
+  } else if (activity <= 2) {
+    doList.push("尊重它的休息时间，不要强制它起来活动");
+    doList.push("用轻柔的方式引导它活动，比如用逗猫棒轻轻晃一晃，而不是大声招呼");
+    avoidList.push("过度喂食——不爱动的猫更容易发胖，需要控制食量");
+    avoidList.push("突然的大的环境变化，比如家里来很多人或者很大的动静");
+    calmDownList.push("给它一个安静的角落让它自己平静下来，不要追着它安抚");
+    if (!summary) summary = "它的节奏偏慢，给它足够的休息空间和稳定的环境最重要。";
+    else summary += "它的活动量不大，注意保持它生活环境的稳定。";
   }
 
-  if (traits.curiosity >= 4) {
-    candidates.push(
-      `当你带回家一个塑料袋或者箱子，它可能是第一个冲过去的。不是因为它缺玩具，而是它的大脑需要新刺激。`
-    );
+  if (curiosity >= 4) {
+    doList.push("定期在家里放一两个新的小玩具或者改变一下家具的小布局，满足它的探索欲");
+    doList.push("把易碎品、有毒植物、清洁剂等放到它够不到的地方——它对危险物品也可能感兴趣");
+    avoidList.push("一次给它太多新东西——少量多次效果更好");
+    avoidList.push("让它接触可能有毒的植物或者人类食物");
+    calmDownList.push("用更大的动静转移它的注意力，比如打开一个它更感兴趣的东西");
   }
 
-  if (traits.adaptability <= 2) {
-    candidates.push(
-      `它可能在吃完饭后就会回到自己的固定位置。如果那个位置被占了，它可能会在你旁边重新找一个，而不是将就。`
-    );
+  if (adaptability <= 2) {
+    doList.push("如果要搬家或者有大的变化，提前几天就开始减少刺激，给它心理准备的时间");
+    doList.push("给它准备一个可以躲起来的安全基地——比如一个半封闭的猫窝，让它在不安的时候有地方可去");
+    avoidList.push("突然改变它的作息、物品位置或者家具布局");
+    avoidList.push("在它还没准备好的时候强迫它见陌生人或者去陌生环境");
+    calmDownList.push("不要干预太多，给它时间自己适应——它会用自己的方式接受变化");
+    calmDownList.push("用它熟悉的味道（比如它常用的毯子）帮助它建立安全感");
   }
 
-  return pick(candidates);
+  return {
+    do: Array.from(new Set(doList)).slice(0, 4),
+    avoid: Array.from(new Set(avoidList)).slice(0, 4),
+    calmDown: Array.from(new Set(calmDownList)).slice(0, 3),
+    summary: summary || "它的性格比较平衡，没有特别的相处雷区。保持正常、健康的互动方式就好。",
+  };
 }
 
-// ─── advice 生成 ────────────────────────────────────────────
-
-function buildAdvice(traits: CatTraits): string[] {
-  const advice: string[] = [];
-
-  // 亲人建议
-  if (traits.clinginess >= 4) {
-    advice.push(
-      `它需要你给它「确定的回应」。不是每件事都要回应，但当它主动来找你的时候，至少给一个简短的互动——一句轻声的回应，或者拍一拍旁边的位置。`
-    );
-    advice.push(
-      `不要突然地冷淡对待它。它能接受你忙，但很难接受你突然的冷落。离开前给它一点信号，回来时给它一个简短的招呼。`
-    );
-  } else if (traits.clinginess <= 2) {
-    advice.push(
-      `不要强迫它和你互动。它选择靠近的时候，你就接受；当它想独处的时候，就尊重这个选择。强行的亲热只会让它更想躲开。`
-    );
-    advice.push(
-      `它喜欢在同一个空间里各自做自己的事情。你不需要时刻关注它，它也不需要你时刻关注它。这种舒适的平行感，是它最舒服的状态。`
-    );
-  } else {
-    advice.push(
-      `它的需求比较平衡。主动给一些回应是可以的，但也不需要时刻围着它转。找到你们都觉得舒服的互动节奏就好。`
-    );
-  }
-
-  // 活跃建议
-  if (traits.activity >= 4) {
-    advice.push(
-      `每天安排至少两次、每次十五分钟以上的互动游戏。在它精力最旺盛的时段，用逗猫棒或者追逐玩具把它的精力消耗掉。`
-    );
-    advice.push(
-      `给它提供可以自己玩的玩具，比如电动老鼠或者益智喂食器。这样即使你不在家，它也有东西可以消耗精力。`
-    );
-    advice.push(
-      `如果它在深夜跑酷影响你睡觉，可以白天多消耗它的精力，睡前再进行一次集中的互动游戏。`
-    );
-  } else if (traits.activity <= 2) {
-    advice.push(
-      `不需要强迫它运动。它能自己控制节奏，但可以每天用逗猫棒轻轻引导它活动一下，长期不活动对它的健康也不好。`
-    );
-    advice.push(
-      `定期检查它的体重。它不爱动，加上正常喂食，容易发胖。稍微控制一下食量，对它只有好处。`
-    );
-  }
-
-  // 好奇心建议
-  if (traits.curiosity >= 4) {
-    advice.push(
-      `定期换一些新的玩具或者改变一下家里的小布置，给它的新鲜感。但不要一次给太多，一次一两个就好。`
-    );
-    advice.push(
-      `它可能会对危险物品更感兴趣。把易碎品、有毒植物、清洁剂等放到它够不到的地方。`
-    );
-    advice.push(
-      `给它一些需要动脑筋才能吃到的东西，比如藏了零食的纸团或者益智玩具。这能让它的大脑也得到锻炼。`
-    );
-  } else if (traits.curiosity <= 2) {
-    advice.push(
-      `不要用强制的方式让它对事物感兴趣。它不喜欢就是不喜欢，换一个它感兴趣的东西再试，而不是强迫它接受。`
-    );
-    advice.push(
-      `它需要的是稳定和熟悉感，而不是不断的新鲜感。保持它生活环境的稳定，比给它买新玩具更重要。`
-    );
-  }
-
-  // 适应力建议
-  if (traits.adaptability <= 2) {
-    advice.push(
-      `如果要带它出门或者搬家，提前几天就开始减少环境变化，让它有心理准备。不要突然改变它的作息或者物品位置。`
-    );
-    advice.push(
-      `给它准备一个「安全基地」——一个它可以躲起来、看不到外面的地方。当环境让它不安的时候，它可以选择进去躲着。`
-    );
-    advice.push(
-      `家里来客人的时候，不要强迫它出来打招呼。它选择躲着就让它躲着，客人走了之后它会自己出来的。`
-    );
-  } else {
-    advice.push(
-      `它能适应一定程度的变化，但也有个度。大的环境变化最好循序渐进，不要一次全部改变。`
-    );
-  }
-
-  return advice.slice(0, 4);
-}
-
-// ─── 性格类型和标签 ────────────────────────────────────────
+// ─── 性格类型与标签 ───────────────────────────────────────
 
 function buildPersonalityType(traits: CatTraits): { name: string; tags: string[] } {
   const { clinginess, activity, curiosity, adaptability } = traits;
-
   const tags: string[] = [];
   let name = "";
 
@@ -495,56 +399,86 @@ function buildPersonalityType(traits: CatTraits): { name: string; tags: string[]
   if (adaptability >= 4) tags.push("适应力强");
   else if (adaptability <= 2) tags.push("慢热", "敏感");
 
-  if (tags.length < 2) {
-    tags.push("平衡型", "温和");
-  }
-  if (tags.length > 4) {
-    tags.length = 4;
-  }
+  if (tags.length < 2) tags.push("平衡型", "温和");
+  if (tags.length > 4) tags.length = 4;
 
-  // 生成一个名字
-  if (clinginess >= 4 && activity >= 4) {
-    name = "热情活跃派";
-  } else if (clinginess >= 4 && activity <= 2) {
-    name = "温柔陪伴派";
-  } else if (clinginess <= 2 && activity <= 2) {
-    name = "高冷独处派";
-  } else if (clinginess <= 2 && activity >= 4) {
-    name = "独立探索派";
-  } else if (curiosity >= 4 && adaptability >= 4) {
-    name = "冒险好奇派";
-  } else if (adaptability <= 2) {
-    name = "慢热敏感派";
-  } else {
-    name = "平衡自洽派";
-  }
+  if (clinginess >= 4 && activity >= 4) name = "热情活跃派";
+  else if (clinginess >= 4 && activity <= 2) name = "温柔陪伴派";
+  else if (clinginess <= 2 && activity <= 2) name = "高冷独处派";
+  else if (clinginess <= 2 && activity >= 4) name = "独立探索派";
+  else if (curiosity >= 4 && adaptability >= 4) name = "冒险好奇派";
+  else if (adaptability <= 2) name = "慢热敏感派";
+  else name = "平衡自洽派";
 
   return { name, tags };
 }
 
-// ─── 主入口 ────────────────────────────────────────────────
+// ─── 信息来源可信度 ──────────────────────────────────────
 
-export function generateAnalysisReport(input: CatAnalysisInput): CatAnalysisReport {
-  const { photo, traits, customInfo, photoObservation } = input;
+function buildSourceCredibility(
+  photoObs: PhotoObservation | null,
+  customInfo: string | null | undefined
+): SourceCredibility {
+  const photoCred = photoObs ? photoObs.confidence : 0;
+
+  let traitsCred = 0.7;
+  if (photoObs?.confidence && photoObs.confidence >= 0.6) {
+    traitsCred = 0.85;
+  }
+
+  let customInfoCred = 0;
+  if (customInfo && customInfo.trim().length >= 10) {
+    customInfoCred = 0.9;
+  } else if (customInfo && customInfo.trim().length >= 3) {
+    customInfoCred = 0.6;
+  }
+
+  let note = "";
+  if (photoCred >= 0.6) {
+    note = "照片提供了较为可靠的视觉信息，可以直接观察到它的体态、表情和当前状态。";
+  } else if (photoCred >= 0.3) {
+    note = "照片可以提供部分参考，但置信度有限，部分判断需要结合行为观察。";
+  } else {
+    note = "照片提供的信息有限，主要依赖你描述的行为信息进行分析。";
+  }
+
+  if (customInfoCred > 0) {
+    note += " 你提供的文字描述增强了分析的个性化程度。";
+  }
+
+  return {
+    photo: clamp(photoCred, 0, 1),
+    traits: clamp(traitsCred, 0, 1),
+    customInfo: customInfoCred,
+    note,
+  };
+}
+
+// ─── 主入口 ───────────────────────────────────────────────
+
+export function generateAnalysisReport(
+  input: CatAnalysisInput
+): CatAnalysisReport {
+  const { photo: _photo, traits, customInfo, photoObservation } = input;
 
   const photoObs = photoObservation ?? null;
   const { name, tags } = buildPersonalityType(traits);
 
-  const observation = buildObservation(photo, photoObs, traits);
+  const currentState = buildCurrentState(photoObs);
+  const tendency = buildTendency(photoObs, traits);
   const personality = buildPersonality(traits);
-  const adjustment = buildAdjustment(traits, customInfo);
-  const detail = buildDetail(traits);
-  const advice = buildAdvice(traits);
+  const interactionGuide = buildInteractionGuide(traits);
+  const sourceCredibility = buildSourceCredibility(photoObs, customInfo);
 
   return {
-    observation,
+    currentState,
+    tendency,
     personality,
-    adjustment,
-    detail,
-    advice,
+    interactionGuide,
+    sourceCredibility,
     personalityType: name,
     tags,
     disclaimer:
-      "本报告基于你提供的照片和行为信息生成，结合你的文字描述进行了调整。仅供参考，每只猫都是独特的个体，实际性格可能与报告有所差异。",
+      "本报告基于你提供的照片和行为信息生成，结合你的文字描述进行了调整。照片观察反映的是「当前状态」，性格画像是「综合推断」。仅供参考，每只猫都是独特的个体，实际性格可能与报告有所差异。",
   };
 }

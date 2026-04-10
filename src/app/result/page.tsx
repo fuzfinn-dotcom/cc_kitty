@@ -105,6 +105,29 @@ function VisionItem({ label, value, uncertain }: { label: string; value: string;
   );
 }
 
+function CredibilityBar({ label, value, color }: { label: string; value: number; color: string }) {
+  const percentage = Math.round(value * 100);
+  const colorMap: Record<string, string> = {
+    orange: "bg-orange-400",
+    blue: "bg-blue-400",
+    violet: "bg-violet-400",
+  };
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between text-xs">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="font-medium text-foreground">{percentage}%</span>
+      </div>
+      <div className="h-1.5 rounded-full bg-gray-100 overflow-hidden">
+        <div
+          className={`h-full rounded-full ${colorMap[color] ?? "bg-gray-400"} transition-all`}
+          style={{ width: `${percentage}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
 export default function ResultPage() {
   const router = useRouter();
   const [result, setResult] = useState<CatAnalysisResult | null>(null);
@@ -156,10 +179,14 @@ export default function ResultPage() {
     analysisText,
     visionResult,
     funLine,
+    currentState,
+    tendency,
     observation,
     personality,
     adjustment,
     detail,
+    interactionGuide,
+    sourceCredibility,
   } = result;
 
   return (
@@ -268,71 +295,23 @@ export default function ResultPage() {
           </CardContent>
         </Card>
 
-        {/* Enhanced Analysis Sections */}
-        {personality ? (
-          <>
-            {/* Photo Observation */}
-            {observation && (
-              <Card>
-                <CardContent className="p-5 space-y-3">
-                  <p className="text-sm font-medium flex items-center gap-1.5">
-                    <Camera className="w-4 h-4 text-muted-foreground" />
-                    从照片看
-                  </p>
-                  <p className="text-sm text-muted-foreground leading-relaxed">
-                    {observation}
-                  </p>
-                </CardContent>
-              </Card>
-            )}
-
-            {/* Personality */}
-            <Card>
-              <CardContent className="p-5 space-y-3">
-                <p className="text-sm font-medium flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-primary" />
-                  性格分析
-                </p>
-                <div className="space-y-2">
-                  {personality.split("\n\n").filter(Boolean).map((para, i) => (
-                    <p key={i} className="text-sm text-muted-foreground leading-relaxed">
-                      {para}
-                    </p>
-                  ))}
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Detail Hit */}
-            {detail && (
-              <Card className="bg-gradient-to-br from-amber-50 to-orange-50 border-amber-200">
-                <CardContent className="p-5 space-y-2">
-                  <p className="text-xs text-muted-foreground uppercase tracking-wider">你可能已经注意到的一个细节</p>
-                  <p className="text-sm text-foreground leading-relaxed italic">
-                    {detail}
-                  </p>
-                </CardContent>
-              </Card>
-            )}
-
-            {/* Adjustment */}
-            {adjustment && (
-              <Card>
-                <CardContent className="p-5 space-y-2">
-                  <p className="text-sm font-medium">结合你的描述</p>
-                  <div className="space-y-2">
-                    {adjustment.split("\n\n").filter(Boolean).map((para, i) => (
-                      <p key={i} className="text-sm text-muted-foreground leading-relaxed">
-                        {para}
-                      </p>
-                    ))}
-                  </div>
-                </CardContent>
-              </Card>
-            )}
-          </>
+        {/* ─── 升级版五段分析 ─── */}
+        {currentState ? (
+          <AnalysisFiveSections
+            currentState={currentState}
+            tendency={tendency}
+            personality={personality}
+            interactionGuide={interactionGuide}
+            sourceCredibility={sourceCredibility}
+          />
+        ) : personality ? (
+          <AnalysisEnhanced
+            observation={observation}
+            personality={personality}
+            adjustment={adjustment}
+            detail={detail}
+          />
         ) : (
-          /* Fallback: original analysis text */
           <Card>
             <CardContent className="p-6 space-y-3">
               <p className="text-sm font-medium">性格解读</p>
@@ -393,5 +372,242 @@ export default function ResultPage() {
         </Button>
       </div>
     </main>
+  );
+}
+
+// ─── 升级版五段分析组件 ─────────────────────────────────
+
+function AnalysisFiveSections({
+  currentState,
+  tendency,
+  personality,
+  interactionGuide,
+  sourceCredibility,
+}: {
+  currentState: string;
+  tendency?: string;
+  personality?: string;
+  interactionGuide?: {
+    do: string[];
+    avoid: string[];
+    calmDown: string[];
+    summary: string;
+  };
+  sourceCredibility?: {
+    photo: number;
+    traits: number;
+    customInfo: number;
+    note: string;
+  };
+}) {
+  return (
+    <>
+      {/* 第一层：当前状态观察 */}
+      {currentState && (
+        <Card className="bg-gradient-to-br from-slate-50 to-stone-50 border-stone-200">
+          <CardContent className="p-5 space-y-3">
+            <p className="text-sm font-medium flex items-center gap-1.5">
+              <Camera className="w-4 h-4 text-stone-500" />
+              从照片看（当前状态）
+            </p>
+            <p className="text-sm text-muted-foreground leading-relaxed">
+              {currentState}
+            </p>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* 第二层：性格倾向推测 */}
+      {tendency && (
+        <Card className="bg-gradient-to-br from-amber-50 to-orange-50 border-amber-200">
+          <CardContent className="p-5 space-y-3">
+            <div className="flex items-center gap-1.5">
+              <Eye className="w-4 h-4 text-amber-600" />
+              <p className="text-sm font-medium text-amber-800">性格倾向推测</p>
+              <span className="ml-auto text-[10px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">
+                仅供参考
+              </span>
+            </div>
+            <p className="text-sm text-amber-800/80 leading-relaxed">
+              {tendency}
+            </p>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* 第三层：综合性格画像 */}
+      {personality && (
+        <Card>
+          <CardContent className="p-5 space-y-3">
+            <p className="text-sm font-medium flex items-center gap-1.5">
+              <Sparkles className="w-4 h-4 text-primary" />
+              综合性格画像
+            </p>
+            <div className="space-y-2">
+              {personality.split("\n\n").filter(Boolean).map((para, i) => (
+                <p key={i} className="text-sm text-muted-foreground leading-relaxed">
+                  {para}
+                </p>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* 第四层：相处指南 */}
+      {interactionGuide && (
+        <Card className="bg-gradient-to-br from-primary/5 to-violet-50 border-primary/20">
+          <CardContent className="p-5 space-y-4">
+            <p className="text-sm font-medium flex items-center gap-1.5">
+              <PawPrint className="w-4 h-4 text-primary" />
+              相处指南
+            </p>
+
+            {interactionGuide.summary && (
+              <p className="text-sm text-foreground bg-primary/5 rounded-lg px-3 py-2.5 leading-relaxed">
+                {interactionGuide.summary}
+              </p>
+            )}
+
+            {interactionGuide.do && interactionGuide.do.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-xs text-muted-foreground uppercase tracking-wider">适合做的事</p>
+                <ul className="space-y-1.5">
+                  {interactionGuide.do.map((item, i) => (
+                    <li key={i} className="flex gap-2 text-sm text-muted-foreground">
+                      <span className="text-green-600 font-bold shrink-0">&#10003;</span>
+                      {item}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {interactionGuide.avoid && interactionGuide.avoid.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-xs text-muted-foreground uppercase tracking-wider">应避免的事</p>
+                <ul className="space-y-1.5">
+                  {interactionGuide.avoid.map((item, i) => (
+                    <li key={i} className="flex gap-2 text-sm text-muted-foreground">
+                      <span className="text-red-500 font-bold shrink-0">&#10007;</span>
+                      {item}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {interactionGuide.calmDown && interactionGuide.calmDown.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-xs text-muted-foreground uppercase tracking-wider">安抚方式</p>
+                <ul className="space-y-1.5">
+                  {interactionGuide.calmDown.map((item, i) => (
+                    <li key={i} className="flex gap-2 text-sm text-muted-foreground">
+                      <span className="text-blue-500 font-bold shrink-0">~</span>
+                      {item}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* 第五层：信息来源说明 */}
+      {sourceCredibility && (
+        <Card className="bg-slate-50 border-slate-200">
+          <CardContent className="p-5 space-y-3">
+            <p className="text-xs text-muted-foreground uppercase tracking-wider">信息来源与可信度</p>
+            <div className="grid grid-cols-3 gap-3">
+              <CredibilityBar label="照片" value={sourceCredibility.photo} color="orange" />
+              <CredibilityBar label="问答" value={sourceCredibility.traits} color="blue" />
+              <CredibilityBar label="文字补充" value={sourceCredibility.customInfo} color="violet" />
+            </div>
+            {sourceCredibility.note && (
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                {sourceCredibility.note}
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      )}
+    </>
+  );
+}
+
+// ─── 旧版增强分析组件 ───────────────────────────────────
+
+function AnalysisEnhanced({
+  observation,
+  personality,
+  adjustment,
+  detail,
+}: {
+  observation?: string;
+  personality?: string;
+  adjustment?: string;
+  detail?: string;
+}) {
+  return (
+    <>
+      {observation && (
+        <Card>
+          <CardContent className="p-5 space-y-3">
+            <p className="text-sm font-medium flex items-center gap-1.5">
+              <Camera className="w-4 h-4 text-muted-foreground" />
+              从照片看
+            </p>
+            <p className="text-sm text-muted-foreground leading-relaxed">
+              {observation}
+            </p>
+          </CardContent>
+        </Card>
+      )}
+
+      {personality && (
+        <Card>
+          <CardContent className="p-5 space-y-3">
+            <p className="text-sm font-medium flex items-center gap-1.5">
+              <Sparkles className="w-4 h-4 text-primary" />
+              性格分析
+            </p>
+            <div className="space-y-2">
+              {personality.split("\n\n").filter(Boolean).map((para, i) => (
+                <p key={i} className="text-sm text-muted-foreground leading-relaxed">
+                  {para}
+                </p>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {detail && (
+        <Card className="bg-gradient-to-br from-amber-50 to-orange-50 border-amber-200">
+          <CardContent className="p-5 space-y-2">
+            <p className="text-xs text-muted-foreground uppercase tracking-wider">你可能已经注意到的一个细节</p>
+            <p className="text-sm text-foreground leading-relaxed italic">
+              {detail}
+            </p>
+          </CardContent>
+        </Card>
+      )}
+
+      {adjustment && (
+        <Card>
+          <CardContent className="p-5 space-y-2">
+            <p className="text-sm font-medium">结合你的描述</p>
+            <div className="space-y-2">
+              {adjustment.split("\n\n").filter(Boolean).map((para, i) => (
+                <p key={i} className="text-sm text-muted-foreground leading-relaxed">
+                  {para}
+                </p>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+    </>
   );
 }

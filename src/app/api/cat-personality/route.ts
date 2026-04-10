@@ -4,16 +4,16 @@ import type { PhotoObservation } from "@/types/analysis";
 import { generateAnalysisReport } from "@/lib/analysisEngine";
 
 // ============================================================
-// 猫咪性格分析 API（增强版）
+// 猫咪性格分析 API（升级版）
 // POST /api/cat-personality
 //
 // 三种输入融合：
-//   1. 照片 → 视觉观察（observation）
-//   2. 行为打分 → 结构化性格（traits → personality）
-//   3. 用户文本 → 个性修正（customInfo → adjustment）
+//   A. 照片 → 视觉观察（currentState）
+//   B. 行为打分 → 结构化性格（traits → tendency + personality）
+//   C. 用户文本 → 个性修正（customInfo → personality 融合）
 //
-// 输出：
-//   { observation, personality, adjustment, advice, detail, personalityType, tags }
+// 五段输出：
+//   currentState / tendency / personality / interactionGuide / sourceCredibility
 //
 // AI 模型：MiniMax API（可选，用于润色）
 // ============================================================
@@ -38,7 +38,6 @@ async function polishWithMiniMax(
   const photoContext =
     photoObs && photoObs.confidence >= 0.5
       ? `
-照片观察结果：
 - 毛发：${photoObs.furLength !== "uncertain" ? photoObs.furLength : "不确定"}
 - 体型：${photoObs.bodyCondition !== "uncertain" ? photoObs.bodyCondition : "不确定"}
 - 年龄：${photoObs.ageGroup !== "uncertain" ? photoObs.ageGroup : "不确定"}
@@ -50,31 +49,44 @@ async function polishWithMiniMax(
 
 原始报告：
 
-【照片观察】
-${report.observation}
+【当前状态观察】
+${report.currentState}
 
-【性格推测】
+【性格倾向推测】
+${report.tendency}
+
+【综合性格画像】
 ${report.personality}
 
-【你的描述修正】
-${report.adjustment}
+【相处指南】
+可以做：${report.interactionGuide.do.join("；")}
+应避免：${report.interactionGuide.avoid.join("；")}
+安抚方式：${report.interactionGuide.calmDown.join("；")}
+综合建议：${report.interactionGuide.summary}
 
-【相处建议】
-${report.advice.join("；")}
-
-【性格类型】
-${report.personalityType}
+【信息来源说明】
+${report.sourceCredibility.note}
 
 照片上下文：${photoContext}
 
 请严格按以下JSON格式返回，只做轻微润色，不要大幅重写结构和核心内容：
 
 {
-  "observation": "照片观察（60-100字）",
-  "personality": "性格推测（150-200字，含行为联想和生活场景）",
-  "adjustment": "你的描述修正（60-120字）",
-  "advice": ["建议1", "建议2", "建议3", "建议4"],
-  "detail": "一个用户可能已注意到的细节（40-60字）",
+  "currentState": "当前状态观察（60-100字）",
+  "tendency": "性格倾向推测（80-120字，含「可能」「更偏向」等不确定性表述）",
+  "personality": "综合性格画像（150-200字，含行为联想和生活场景）",
+  "interactionGuide": {
+    "do": ["互动偏好1", "互动偏好2", "互动偏好3"],
+    "avoid": ["雷区1", "雷区2", "雷区3"],
+    "calmDown": ["安抚方式1", "安抚方式2"],
+    "summary": "综合建议（30-60字）"
+  },
+  "sourceCredibility": {
+    "photo": ${report.sourceCredibility.photo},
+    "traits": ${report.sourceCredibility.traits},
+    "customInfo": ${report.sourceCredibility.customInfo},
+    "note": "信息来源说明（40-80字）"
+  },
   "personalityType": "性格类型名（8字以内）",
   "tags": ["标签1", "标签2", "标签3", "标签4"]
 }`;
@@ -93,7 +105,7 @@ ${report.personalityType}
       },
       body: JSON.stringify({
         model: "MiniMax-Text-01",
-        max_tokens: 1536,
+        max_tokens: 2048,
         messages,
       }),
     }
@@ -118,11 +130,11 @@ ${report.personalityType}
   const polished = JSON.parse(jsonMatch[0]) as Partial<CatAnalysisReport>;
 
   return {
-    observation: polished.observation ?? report.observation,
+    currentState: polished.currentState ?? report.currentState,
+    tendency: polished.tendency ?? report.tendency,
     personality: polished.personality ?? report.personality,
-    adjustment: polished.adjustment ?? report.adjustment,
-    advice: polished.advice ?? report.advice,
-    detail: polished.detail ?? report.detail,
+    interactionGuide: polished.interactionGuide ?? report.interactionGuide,
+    sourceCredibility: polished.sourceCredibility ?? report.sourceCredibility,
     personalityType: polished.personalityType ?? report.personalityType,
     tags: polished.tags ?? report.tags,
     disclaimer: report.disclaimer,
@@ -131,7 +143,10 @@ ${report.personalityType}
 
 // ─── 照片分析 ────────────────────────────────────────────
 
-async function analyzePhoto(imageBase64: string, mimeType: string): Promise<PhotoObservation> {
+async function analyzePhoto(
+  imageBase64: string,
+  mimeType: string
+): Promise<PhotoObservation> {
   const apiKey = process.env.MINIMAX_API_KEY;
   if (!apiKey) throw new Error("MINIMAX_API_KEY 未设置");
 
@@ -154,24 +169,30 @@ async function analyzePhoto(imageBase64: string, mimeType: string): Promise<Phot
     {
       role: "user",
       content: [
-        { type: "image_url", image_url: { url: `data:${mimeType};base64,${imageBase64}` } },
+        {
+          type: "image_url",
+          image_url: { url: `data:${mimeType};base64,${imageBase64}` },
+        },
         { type: "text", text: SYSTEM_PROMPT },
       ],
     },
   ];
 
-  const response = await fetch("https://api.minimax.chat/v1/text/chatcompletion_v2", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: "MiniMax-Text-01",
-      max_tokens: 512,
-      messages,
-    }),
-  });
+  const response = await fetch(
+    "https://api.minimax.chat/v1/text/chatcompletion_v2",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "MiniMax-Text-01",
+        max_tokens: 512,
+        messages,
+      }),
+    }
+  );
 
   if (!response.ok) {
     const errText = await response.text().catch(() => "");
@@ -221,16 +242,23 @@ function buildTraitsFromForm(form: {
   huntingInstinct: number;
   socialDesire: number;
 }) {
-  const { friendliness, shyness, activity, likesHolding, vocal, destructive, socialDesire, huntingInstinct } = form;
+  const {
+    friendliness,
+    shyness,
+    activity,
+    likesHolding,
+    vocal,
+    socialDesire,
+    huntingInstinct,
+  } = form;
 
-  // clinginess：结合亲人程度和拥抱接受度
   const clinginess = Math.round((friendliness + likesHolding) / 2);
-
-  // curiosity：结合捕猎本能和社交意愿，以及爱叫程度（好奇心的一种表现）
-  const curiosity = Math.round((huntingInstinct + socialDesire + vocal) / 3);
-
-  // adaptability：基于怕生程度（怕生程度低 → 适应力强）
-  const adaptability = Math.round((6 - shyness + (6 - socialDesire)) / 2);
+  const curiosity = Math.round(
+    (huntingInstinct + socialDesire + vocal) / 3
+  );
+  const adaptability = Math.round(
+    (6 - shyness + (6 - socialDesire)) / 2
+  );
 
   return {
     clinginess: Math.min(5, Math.max(1, clinginess)),
@@ -248,7 +276,6 @@ export async function POST(
   try {
     const formData = await request.formData();
 
-    // 1. 解析表单字段
     const imageFile = formData.get("image") as File | null;
     const customInfo = (formData.get("customInfo") as string) || undefined;
 
@@ -267,7 +294,6 @@ export async function POST(
     let photoObs: PhotoObservation | null = null;
     let photoBase64: string | null = null;
 
-    // 2. 处理照片
     if (imageFile && imageFile.size > 0) {
       const mimeType = imageFile.type || "image/jpeg";
 
@@ -276,13 +302,15 @@ export async function POST(
           photoBase64 = await fileToBase64(imageFile);
           photoObs = await analyzePhoto(photoBase64, mimeType);
         } catch (err) {
-          console.warn("[cat-personality] 照片分析失败，继续使用文本分析:", err);
+          console.warn(
+            "[cat-personality] 照片分析失败，继续使用文本分析:",
+            err
+          );
           photoObs = null;
         }
       }
     }
 
-    // 3. 构建分析报告
     const input = {
       photo: photoBase64,
       traits,
@@ -292,13 +320,15 @@ export async function POST(
 
     const localReport = generateAnalysisReport(input);
 
-    // 4. MiniMax 润色（可选）
     if (apiKey) {
       try {
         const polished = await polishWithMiniMax(localReport, photoObs);
         return NextResponse.json(polished);
       } catch (err) {
-        console.warn("[cat-personality] MiniMax 润色失败，降级到本地报告:", err);
+        console.warn(
+          "[cat-personality] MiniMax 润色失败，降级到本地报告:",
+          err
+        );
         return NextResponse.json(localReport);
       }
     }

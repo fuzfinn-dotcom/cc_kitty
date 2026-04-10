@@ -7,9 +7,19 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
-import { CatBehavior, CatProfile, VisionResult } from "@/types/cat";
+import { CatProfile, VisionResult } from "@/types/cat";
 import { ArrowLeft, ArrowRight, PawPrint, Loader2, Sparkles, AlertCircle, Edit2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+
+// ─── 5 道精选问答（弥补照片局限）─────────────────────────
+
+interface CatQuestions {
+  strangerReaction: number;   // 面对陌生人紧张程度 1-5
+  seekAttention: number;       // 主动求摸/求陪伴程度 1-5
+  adaptationSpeed: number;     // 新环境适应速度 1-5
+  startleResponse: number;     // 对声音/气味/突然动作敏感度 1-5
+  explorationLevel: number;    // 安静观察 vs 主动探索 1-5
+}
 
 const furOptions: { value: CatProfile["furLength"]; label: string }[] = [
   { value: "short", label: "短毛" },
@@ -23,20 +33,49 @@ const ageOptions: { value: CatProfile["ageGroup"]; label: string }[] = [
   { value: "senior", label: "老年猫 (> 7岁)" },
 ];
 
+// 5 道精选问题，专门弥补照片无法判断的信息
 const behaviorQuestions: {
-  key: keyof CatBehavior;
+  key: keyof CatQuestions;
   label: string;
   leftLabel: string;
   rightLabel: string;
+  tip?: string;
 }[] = [
-  { key: "affection", label: "亲人程度", leftLabel: "非常冷淡", rightLabel: "非常亲人" },
-  { key: "shyness", label: "怕生程度", leftLabel: "自来熟", rightLabel: "极度怕生" },
-  { key: "activity", label: "活跃程度", leftLabel: "慵懒嗜睡", rightLabel: "极度活跃" },
-  { key: "cuddleAccept", label: "拥抱接受度", leftLabel: "强烈抗拒", rightLabel: "主动求抱" },
-  { key: "vocalness", label: "叫声频率", leftLabel: "几乎沉默", rightLabel: "话痨型" },
-  { key: "destructiveness", label: "拆家倾向", leftLabel: "从不", rightLabel: "经常拆家" },
-  { key: "huntingInstinct", label: "捕猎本能", leftLabel: "完全不感兴趣", rightLabel: "极度亢奋" },
-  { key: "socialDesire", label: "社交意愿", leftLabel: "强烈排斥同类", rightLabel: "社交达人" },
+  {
+    key: "strangerReaction",
+    label: "面对陌生人时",
+    leftLabel: "自来熟",
+    rightLabel: "很紧张害怕",
+    tip: "照片无法看出这点",
+  },
+  {
+    key: "seekAttention",
+    label: "主动求摸 / 求陪伴",
+    leftLabel: "很少主动",
+    rightLabel: "经常蹭腿求关注",
+    tip: "这是性格核心指标",
+  },
+  {
+    key: "adaptationSpeed",
+    label: "对新环境的适应速度",
+    leftLabel: "很慢，需要好几天",
+    rightLabel: "很快，一两天就熟悉",
+    tip: "关系它的安全感来源",
+  },
+  {
+    key: "startleResponse",
+    label: "对声音 / 气味 / 突然动作",
+    leftLabel: "几乎不在意",
+    rightLabel: "很容易被吓到",
+    tip: "反映它的神经敏感度",
+  },
+  {
+    key: "explorationLevel",
+    label: "日常更偏",
+    leftLabel: "安静观察",
+    rightLabel: "主动探索",
+    tip: "说明它的精力分配方式",
+  },
 ];
 
 const scaleLabels = ["1", "2", "3", "4", "5"];
@@ -182,15 +221,12 @@ export default function FormPage() {
     ageGroup: "adult",
   });
 
-  const [behavior, setBehavior] = useState<CatBehavior>({
-    affection: 3,
-    shyness: 3,
-    activity: 3,
-    cuddleAccept: 3,
-    vocalness: 3,
-    destructiveness: 3,
-    huntingInstinct: 3,
-    socialDesire: 3,
+  const [questions, setQuestions] = useState<CatQuestions>({
+    strangerReaction: 3,
+    seekAttention: 3,
+    adaptationSpeed: 3,
+    startleResponse: 3,
+    explorationLevel: 3,
   });
 
   // 从 sessionStorage 恢复状态
@@ -232,14 +268,29 @@ export default function FormPage() {
       formData.append("name", profile.name || "我的猫咪");
       formData.append("ageStage", profile.ageGroup === "uncertain" ? "adult" : profile.ageGroup);
       formData.append("furLength", profile.furLength === "uncertain" ? "medium" : profile.furLength);
-      formData.append("friendliness", String(behavior.affection));
-      formData.append("shyness", String(behavior.shyness));
-      formData.append("activity", String(behavior.activity));
-      formData.append("likesHolding", String(behavior.cuddleAccept));
-      formData.append("vocal", String(behavior.vocalness));
-      formData.append("destructive", String(behavior.destructiveness));
-      formData.append("huntingInstinct", String(behavior.huntingInstinct));
-      formData.append("socialDesire", String(behavior.socialDesire));
+      formData.append("strangerReaction", String(questions.strangerReaction));
+      formData.append("seekAttention", String(questions.seekAttention));
+      formData.append("adaptationSpeed", String(questions.adaptationSpeed));
+      formData.append("startleResponse", String(questions.startleResponse));
+      formData.append("explorationLevel", String(questions.explorationLevel));
+      // 保留原有字段名以兼容 API 路由中的 buildTraitsFromForm
+      // 这些由 5 道新题推导
+      const friendliness = questions.seekAttention;
+      const shyness = questions.strangerReaction;
+      const activity = questions.explorationLevel;
+      const likesHolding = questions.seekAttention;
+      const vocal = 3; // 默认为中等
+      const destructive = 3; // 默认为中等
+      const huntingInstinct = Math.round((questions.explorationLevel + questions.startleResponse) / 2);
+      const socialDesire = questions.adaptationSpeed;
+      formData.append("friendliness", String(friendliness));
+      formData.append("shyness", String(shyness));
+      formData.append("activity", String(activity));
+      formData.append("likesHolding", String(likesHolding));
+      formData.append("vocal", String(vocal));
+      formData.append("destructive", String(destructive));
+      formData.append("huntingInstinct", String(huntingInstinct));
+      formData.append("socialDesire", String(socialDesire));
       if (customInfo.trim()) {
         formData.append("customInfo", customInfo.trim());
       }
@@ -284,7 +335,58 @@ export default function FormPage() {
     aiResult: Record<string, unknown>,
     _vision?: VisionResult
   ) {
-    // 增强版 API 响应（有 observation 字段）
+    // 升级版 API 响应（有 currentState 字段 = 五段输出结构）
+    if ("currentState" in aiResult && aiResult.currentState) {
+      const r = aiResult as {
+        currentState: string;
+        tendency: string;
+        personality: string;
+        interactionGuide: {
+          do: string[];
+          avoid: string[];
+          calmDown: string[];
+          summary: string;
+        };
+        sourceCredibility: {
+          photo: number;
+          traits: number;
+          customInfo: number;
+          note: string;
+        };
+        personalityType: string;
+        tags: string[];
+        disclaimer: string;
+      };
+      return {
+        personalityType: {
+          id: r.tags?.[0] ?? "unknown",
+          name: r.personalityType ?? "未知类型",
+          tags: (r.tags ?? []).slice(0, 4),
+          description: r.personality ?? "",
+          suggestions: (r.interactionGuide?.do ?? []).slice(0, 3) as [string, string, string],
+        },
+        radarScores: [
+          { label: "亲人度", value: 3 },
+          { label: "活跃度", value: 3 },
+          { label: "好奇心", value: 3 },
+          { label: "表达力", value: 3 },
+          { label: "独立性", value: 3 },
+        ],
+        analysisText: r.personality ?? "",
+        funLine: r.interactionGuide?.summary
+          ? r.interactionGuide.summary.slice(0, 30)
+          : undefined,
+        disclaimer: r.disclaimer ?? "",
+        // 升级版字段
+        currentState: r.currentState,
+        tendency: r.tendency,
+        personality: r.personality,
+        interactionGuide: r.interactionGuide,
+        sourceCredibility: r.sourceCredibility,
+      };
+    }
+
+    // 增强版 API 响应（有 observation 字段 = 旧版四段结构，兼容）
     if ("observation" in aiResult && aiResult.observation) {
       const r = aiResult as {
         observation: string;
@@ -476,18 +578,25 @@ export default function FormPage() {
             {behaviorQuestions.map((q) => (
               <div key={q.key} className="space-y-3">
                 <div className="flex justify-between items-center">
-                  <Label className="text-sm font-medium">{q.label}</Label>
+                  <div className="flex items-center gap-1.5">
+                    <Label className="text-sm font-medium">{q.label}</Label>
+                    {q.tip && (
+                      <span className="text-[10px] text-muted-foreground/60 bg-muted px-1.5 py-0.5 rounded-full">
+                        {q.tip}
+                      </span>
+                    )}
+                  </div>
                   <span className="text-xs text-primary font-medium">
-                    {behavior[q.key]}
+                    {questions[q.key]}
                   </span>
                 </div>
                 <Slider
-                  value={[behavior[q.key]]}
+                  value={[questions[q.key]]}
                   min={1}
                   max={5}
                   step={1}
                   onValueChange={(v) =>
-                    setBehavior({ ...behavior, [q.key]: v[0] })
+                    setQuestions({ ...questions, [q.key]: v[0] })
                   }
                   className="py-1"
                 />
@@ -499,7 +608,7 @@ export default function FormPage() {
                         key={l}
                         className={cn(
                           "w-5 h-5 flex items-center justify-center rounded-sm",
-                          Number(l) === behavior[q.key]
+                          Number(l) === questions[q.key]
                             ? "text-primary font-bold"
                             : ""
                         )}
