@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { PawPrint, Sparkles, Heart, Brain } from "lucide-react";
+import { PawPrint, Heart, Brain, Sparkles } from "lucide-react";
 
 export default function Home() {
   return (
@@ -46,13 +46,21 @@ export default function Home() {
           </Card>
         </div>
 
-        {/* CTA Button */}
-        <Link href="/upload">
-          <Button size="lg" className="text-base px-10 py-6 rounded-full shadow-lg hover:shadow-xl transition-all">
-            <PawPrint className="w-5 h-5 mr-2" />
-            开始分析
-          </Button>
-        </Link>
+        {/* CTA Buttons */}
+        <div className="flex flex-col sm:flex-row gap-3 justify-center">
+          <Link href="/upload">
+            <Button size="lg" className="text-base px-8 py-6 rounded-full shadow-lg hover:shadow-xl transition-all">
+              <PawPrint className="w-5 h-5 mr-2" />
+              拍照分析
+            </Button>
+          </Link>
+          <Link href="/test">
+            <Button size="lg" variant="outline" className="text-base px-8 py-6 rounded-full shadow-sm hover:shadow-md transition-all">
+              <Sparkles className="w-5 h-5 mr-2" />
+              MBTI 测试
+            </Button>
+          </Link>
+        </div>
 
         {/* Disclaimer */}
         <p className="text-xs text-muted-foreground">
