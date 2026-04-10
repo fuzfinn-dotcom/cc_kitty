@@ -150,8 +150,7 @@ export default function ResultPage() {
     );
   }
 
-  const { personalityType, radarScores, analysisText, visionResult } = result;
-  const funLine = (result as Record<string, unknown>).funLine as string | undefined;
+  const { personalityType, radarScores, analysisText, visionResult, funLine } = result;
 
   return (
     <main className="min-h-screen flex flex-col items-center px-4 py-8">

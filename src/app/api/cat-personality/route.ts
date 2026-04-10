@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Anthropic } from "@anthropic-ai/sdk";
+import type { CatPersonalityResponse } from "@/types/cat-personality";
 
 // ============================================================
 // 猫咪性格分析 API
@@ -18,24 +19,8 @@ import { Anthropic } from "@anthropic-ai/sdk";
 //   - vocal: number 1-5
 //   - destructive: number 1-5
 //
-// 响应格式：application/json
+// 响应格式：application/json（CatPersonalityResponse）
 // ============================================================
-
-export interface CatPersonalityResponse {
-  basic_summary: string;
-  visual_observations: string[];
-  personality_tags: string[];
-  scores: {
-    sociability: number;
-    activity_level: number;
-    curiosity: number;
-    expressiveness: number;
-    independence: number;
-  };
-  analysis: string;
-  advice: string[];
-  fun_line: string;
-}
 
 // ============================================================
 // Anthropic 提示词
@@ -362,7 +347,7 @@ export async function POST(request: NextRequest) {
     let rawResponse = "";
 
     try {
-      const message = await client.messages({
+      const message = await client.messages.create({
         model: "claude-sonnet-4-7-20250514",
         max_tokens: 2048,
         system: SYSTEM_PROMPT,
@@ -374,7 +359,7 @@ export async function POST(request: NextRequest) {
                 type: "image",
                 source: {
                   type: "base64",
-                  media_type: mimeType as `image/${string}`,
+                  media_type: mimeType as "image/jpeg" | "image/png" | "image/gif" | "image/webp",
                   data: imageBase64,
                 },
               },

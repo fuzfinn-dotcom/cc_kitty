@@ -8,7 +8,7 @@
  *   const result = await submitCatPersonalityAnalysis(formData);
  */
 
-import { CatPersonalityResponse } from "@/app/api/cat-personality/route";
+import type { CatPersonalityResponse } from "@/types/cat-personality";
 
 /**
  * 提交猫咪性格分析

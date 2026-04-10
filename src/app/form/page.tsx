@@ -235,7 +235,7 @@ export default function FormPage() {
       formData.append("shyness", String(behavior.shyness));
       formData.append("activity", String(behavior.activity));
       formData.append("likesHolding", String(behavior.cuddleAccept));
-      formData.append("vocal", String(behavior.vocal));
+      formData.append("vocal", String(behavior.vocalness));
       formData.append("destructive", String(behavior.destructiveness));
 
       const res = await fetch("/api/cat-personality", {
