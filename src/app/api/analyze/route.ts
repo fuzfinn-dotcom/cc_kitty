@@ -32,8 +32,6 @@ export async function POST(request: NextRequest) {
 
     // --------------------------------------------------------
     // 接入真实 AI 时，替换这一行：
-    // const result = await callClaudeOrGPT(profile, behavior, vision);
-    // --------------------------------------------------------
     const result = analyzeByRules(profile, behavior, vision);
 
     // 模拟延迟（演示用，上线时删除）
