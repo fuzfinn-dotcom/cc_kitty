@@ -150,7 +150,17 @@ export default function ResultPage() {
     );
   }
 
-  const { personalityType, radarScores, analysisText, visionResult, funLine } = result;
+  const {
+    personalityType,
+    radarScores,
+    analysisText,
+    visionResult,
+    funLine,
+    observation,
+    personality,
+    adjustment,
+    detail,
+  } = result;
 
   return (
     <main className="min-h-screen flex flex-col items-center px-4 py-8">
@@ -258,19 +268,84 @@ export default function ResultPage() {
           </CardContent>
         </Card>
 
-        {/* Analysis Text */}
-        <Card>
-          <CardContent className="p-6 space-y-3">
-            <p className="text-sm font-medium">性格解读</p>
-            <div className="space-y-2">
-              {analysisText.split("\n").filter(Boolean).map((para, i) => (
-                <p key={i} className="text-sm text-muted-foreground leading-relaxed">
-                  {para}
+        {/* Enhanced Analysis Sections */}
+        {personality ? (
+          <>
+            {/* Photo Observation */}
+            {observation && (
+              <Card>
+                <CardContent className="p-5 space-y-3">
+                  <p className="text-sm font-medium flex items-center gap-1.5">
+                    <Camera className="w-4 h-4 text-muted-foreground" />
+                    从照片看
+                  </p>
+                  <p className="text-sm text-muted-foreground leading-relaxed">
+                    {observation}
+                  </p>
+                </CardContent>
+              </Card>
+            )}
+
+            {/* Personality */}
+            <Card>
+              <CardContent className="p-5 space-y-3">
+                <p className="text-sm font-medium flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-primary" />
+                  性格分析
                 </p>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
+                <div className="space-y-2">
+                  {personality.split("\n\n").filter(Boolean).map((para, i) => (
+                    <p key={i} className="text-sm text-muted-foreground leading-relaxed">
+                      {para}
+                    </p>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Detail Hit */}
+            {detail && (
+              <Card className="bg-gradient-to-br from-amber-50 to-orange-50 border-amber-200">
+                <CardContent className="p-5 space-y-2">
+                  <p className="text-xs text-muted-foreground uppercase tracking-wider">你可能已经注意到的一个细节</p>
+                  <p className="text-sm text-foreground leading-relaxed italic">
+                    {detail}
+                  </p>
+                </CardContent>
+              </Card>
+            )}
+
+            {/* Adjustment */}
+            {adjustment && (
+              <Card>
+                <CardContent className="p-5 space-y-2">
+                  <p className="text-sm font-medium">结合你的描述</p>
+                  <div className="space-y-2">
+                    {adjustment.split("\n\n").filter(Boolean).map((para, i) => (
+                      <p key={i} className="text-sm text-muted-foreground leading-relaxed">
+                        {para}
+                      </p>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+          </>
+        ) : (
+          /* Fallback: original analysis text */
+          <Card>
+            <CardContent className="p-6 space-y-3">
+              <p className="text-sm font-medium">性格解读</p>
+              <div className="space-y-2">
+                {analysisText.split("\n").filter(Boolean).map((para, i) => (
+                  <p key={i} className="text-sm text-muted-foreground leading-relaxed">
+                    {para}
+                  </p>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
         {/* Suggestions */}
         <Card>

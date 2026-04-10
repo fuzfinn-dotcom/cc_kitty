@@ -174,6 +174,7 @@ export default function FormPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [visionResult, setVisionResult] = useState<VisionResult | null>(null);
   const [catImage, setCatImage] = useState<string | null>(null);
+  const [customInfo, setCustomInfo] = useState("");
 
   const [profile, setProfile] = useState<CatProfile>({
     name: "",
@@ -237,6 +238,11 @@ export default function FormPage() {
       formData.append("likesHolding", String(behavior.cuddleAccept));
       formData.append("vocal", String(behavior.vocalness));
       formData.append("destructive", String(behavior.destructiveness));
+      formData.append("huntingInstinct", String(behavior.huntingInstinct));
+      formData.append("socialDesire", String(behavior.socialDesire));
+      if (customInfo.trim()) {
+        formData.append("customInfo", customInfo.trim());
+      }
 
       const res = await fetch("/api/cat-personality", {
         method: "POST",
@@ -267,9 +273,56 @@ export default function FormPage() {
 
   /**
    * 将 /api/cat-personality 的响应格式适配到结果页期望的 CatAnalysisResult 格式
+   *
+   * 新版 API（增强版）返回 CatAnalysisReport：
+   * { observation, personality, adjustment, advice, detail, personalityType, tags, disclaimer }
+   *
+   * 旧版 API 兼容返回 CatPersonalityResponse：
+   * { basic_summary, personality_tags, scores, analysis, advice, fun_line }
    */
   function adaptToResultPage(
-    aiResult: {
+    aiResult: Record<string, unknown>,
+    _vision?: VisionResult
+  ) {
+    // 增强版 API 响应（有 observation 字段）
+    if ("observation" in aiResult && aiResult.observation) {
+      const r = aiResult as {
+        observation: string;
+        personality: string;
+        adjustment: string;
+        advice: string[];
+        detail: string;
+        personalityType: string;
+        tags: string[];
+        disclaimer: string;
+      };
+      return {
+        personalityType: {
+          id: r.tags?.[0] ?? "unknown",
+          name: r.personalityType ?? "未知类型",
+          tags: (r.tags ?? []).slice(0, 4),
+          description: r.personality ?? "",
+          suggestions: (r.advice ?? []).slice(0, 3) as [string, string, string],
+        },
+        radarScores: [
+          { label: "亲人度", value: 3 },
+          { label: "活跃度", value: 3 },
+          { label: "好奇心", value: 3 },
+          { label: "表达力", value: 3 },
+          { label: "独立性", value: 3 },
+        ],
+        analysisText: r.personality ?? "",
+        funLine: r.detail ? `你知道吗？${r.detail.slice(0, 30)}` : undefined,
+        disclaimer: r.disclaimer ?? "",
+        observation: r.observation,
+        personality: r.personality,
+        adjustment: r.adjustment,
+        detail: r.detail,
+      };
+    }
+
+    // 旧版 API 兼容
+    const old = aiResult as {
       basic_summary: string;
       personality_tags: string[];
       scores: {
@@ -282,26 +335,24 @@ export default function FormPage() {
       analysis: string;
       advice: string[];
       fun_line: string;
-    },
-    _vision?: VisionResult
-  ) {
+    };
     return {
       personalityType: {
-        id: aiResult.personality_tags[0] ?? "unknown",
-        name: aiResult.basic_summary.slice(0, 12),
-        tags: aiResult.personality_tags.slice(0, 4),
-        description: aiResult.analysis,
-        suggestions: aiResult.advice.slice(0, 3) as [string, string, string],
+        id: old.personality_tags?.[0] ?? "unknown",
+        name: old.basic_summary?.slice(0, 12) ?? "未知类型",
+        tags: (old.personality_tags ?? []).slice(0, 4),
+        description: old.analysis ?? "",
+        suggestions: (old.advice ?? []).slice(0, 3) as [string, string, string],
       },
       radarScores: [
-        { label: "亲人度", value: aiResult.scores.sociability },
-        { label: "活跃度", value: aiResult.scores.activity_level },
-        { label: "好奇心", value: aiResult.scores.curiosity },
-        { label: "表达力", value: aiResult.scores.expressiveness },
-        { label: "独立性", value: aiResult.scores.independence },
+        { label: "亲人度", value: old.scores?.sociability ?? 3 },
+        { label: "活跃度", value: old.scores?.activity_level ?? 3 },
+        { label: "好奇心", value: old.scores?.curiosity ?? 3 },
+        { label: "表达力", value: old.scores?.expressiveness ?? 3 },
+        { label: "独立性", value: old.scores?.independence ?? 3 },
       ],
-      analysisText: aiResult.analysis,
-      funLine: aiResult.fun_line,
+      analysisText: old.analysis ?? "",
+      funLine: old.fun_line,
       disclaimer:
         "本报告由 AI 基于您提供的照片和行为信息生成，仅供娱乐参考，不构成专业行为诊断。每只猫都是独特的个体，实际性格可能与报告有所差异。",
     };
@@ -461,6 +512,29 @@ export default function FormPage() {
                 </div>
               </div>
             ))}
+          </CardContent>
+        </Card>
+
+        {/* Custom Description */}
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">补充描述</CardTitle>
+            <p className="text-xs text-muted-foreground font-normal">
+              选填。可以补充任何你想让分析了解的信息，比如它的习惯、特别的举动、或者你觉得能描述它性格的话。
+            </p>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <textarea
+              placeholder="例如：它每天早上会准时叫你起床，但平时很安静不怎么叫……"
+              maxLength={300}
+              rows={3}
+              className="w-full px-3 py-2.5 rounded-xl border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-none"
+              value={customInfo}
+              onChange={(e) => setCustomInfo(e.target.value)}
+            />
+            <p className="text-xs text-muted-foreground text-right">
+              {customInfo.length}/300
+            </p>
           </CardContent>
         </Card>
 

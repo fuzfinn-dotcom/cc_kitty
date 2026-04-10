@@ -58,6 +58,11 @@ export interface CatAnalysisResult {
   funLine?: string;
   // 图片分析结论
   visionResult?: VisionResult;
+  // 增强版字段（照片分析新增）
+  observation?: string;
+  personality?: string;
+  adjustment?: string;
+  detail?: string;
 }
 
 // 纯图片分析 API 响应
