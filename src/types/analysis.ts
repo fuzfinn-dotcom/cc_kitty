@@ -73,6 +73,8 @@ export interface CatAnalysisReport {
   disclaimer: string;
   /** 动态生成的 MBTI 猫咪人格形象（base64 data URI），生成失败时为 null */
   mbtiCatImage?: string | null;
+  /** MBTI 图片生成失败时的结构化错误信息 */
+  mbtiImageError?: { code: string; message: string };
 }
 
 /** 相处指南 */

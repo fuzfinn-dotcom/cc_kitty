@@ -390,6 +390,7 @@ export default function FormPage() {
         interactionGuide: r.interactionGuide,
         sourceCredibility: r.sourceCredibility,
         mbtiCatImage: (r as { mbtiCatImage?: string | null }).mbtiCatImage,
+        mbtiImageError: (r as { mbtiImageError?: { code: string; message: string } }).mbtiImageError,
       };
     }
 
@@ -428,6 +429,7 @@ export default function FormPage() {
         adjustment: r.adjustment,
         detail: r.detail,
         mbtiCatImage: (r as { mbtiCatImage?: string | null }).mbtiCatImage,
+        mbtiImageError: (r as { mbtiImageError?: { code: string; message: string } }).mbtiImageError,
       };
     }
 
@@ -466,6 +468,7 @@ export default function FormPage() {
       disclaimer:
         "本报告由 AI 基于您提供的照片和行为信息生成，仅供娱乐参考，不构成专业行为诊断。每只猫都是独特的个体，实际性格可能与报告有所差异。",
       mbtiCatImage: undefined,
+      mbtiImageError: undefined,
     };
   }
 

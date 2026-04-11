@@ -192,7 +192,8 @@ export default function ResultPage() {
     interactionGuide,
     sourceCredibility,
     mbtiCatImage,
-  } = result as CatAnalysisResult & { mbtiCatImage?: string | null };
+    mbtiImageError,
+  } = result as CatAnalysisResult & { mbtiCatImage?: string | null; mbtiImageError?: { code: string; message: string } };
 
   return (
     <main className="min-h-screen flex flex-col items-center px-4 py-8">
@@ -256,7 +257,8 @@ export default function ResultPage() {
           <Card className="bg-muted/30 border-dashed">
             <CardContent className="p-4 text-center">
               <p className="text-xs text-muted-foreground">
-                选择了 {mbtiType}，但猫咪形象生成失败（可能网络问题）
+                {mbtiImageError?.message
+                  ?? `选择了 ${mbtiType}，但猫咪形象生成失败`}
               </p>
             </CardContent>
           </Card>

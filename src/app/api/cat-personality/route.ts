@@ -145,6 +145,16 @@ ${report.sourceCredibility.note}
 
 const IMAGE_GEN_ENABLED = process.env.ENABLE_MBTI_IMAGE_GENERATION === "true";
 
+// 结构化错误码
+interface MbtiImageError {
+  code: string;
+  message: string;
+}
+
+type MbtiImageResult =
+  | { ok: true; image: string }
+  | { ok: false; error: MbtiImageError };
+
 interface MbtiPersonaTemplate {
   personalityKeywords: string;
   colors: string;
@@ -284,33 +294,55 @@ async function generateMbtiCatImage(
   mbtiType: string,
   photoObs: PhotoObservation | null,
   traits: { clinginess: number; activity: number; curiosity: number; adaptability: number }
-): Promise<string | null> {
+): Promise<MbtiImageResult> {
+  // ── Stage 0: 环境检查 ──────────────────────────────
+  console.log("[MBTI Image] ─── 阶段 0：环境检查 ───");
+  console.log(`[MBTI Image] ENABLE_MBTI_IMAGE_GENERATION = ${process.env.ENABLE_MBTI_IMAGE_GENERATION}`);
+  console.log(`[MBTI Image] IMAGE_GEN_ENABLED = ${IMAGE_GEN_ENABLED}`);
+  console.log(`[MBTI Image] MINIMAX_API_KEY = ${process.env.MINIMAX_API_KEY ? "已设置" : "未设置"}`);
+  console.log(`[MBTI Image] 收到的 mbtiType = ${mbtiType}`);
+
   if (!IMAGE_GEN_ENABLED) {
-    console.log("[cat-personality] MBTI image gen skipped (ENABLE_MBTI_IMAGE_GENERATION=false)");
-    return null;
+    console.warn("[MBTI Image] ❌ IMAGE_GEN_ENABLED = false，跳过图片生成");
+    return { ok: false, error: { code: "NOT_ENABLED", message: "当前环境暂未开启猫咪人格形象生成" } };
   }
 
   const apiKey = process.env.MINIMAX_API_KEY;
   if (!apiKey) {
-    console.warn("[cat-personality] MINIMAX_API_KEY not set, skipping MBTI image");
-    return null;
+    console.warn("[MBTI Image] ❌ MINIMAX_API_KEY 未设置");
+    return { ok: false, error: { code: "API_KEY_MISSING", message: "未配置 MINIMAX_API_KEY，无法生成图片" } };
   }
 
+  // ── Stage 1: 模板查找 ──────────────────────────────
+  console.log("[MBTI Image] ─── 阶段 1：模板查找 ───");
   const template = MBTI_PERSONA_TEMPLATES[mbtiType];
   if (!template) {
-    console.warn(`[cat-personality] Unsupported MBTI type: ${mbtiType}`);
-    return null;
+    console.warn(`[MBTI Image] ❌ 不支持的 MBTI 类型: ${mbtiType}`);
+    return { ok: false, error: { code: "MBTI_TYPE_INVALID", message: "不支持的 MBTI 类型" } };
   }
+  console.log(`[MBTI Image] ✓ 模板: ${mbtiType}，hasCatEars=${template.hasCatEars}`);
 
+  // ── Stage 2: 特征提取 ──────────────────────────────
+  console.log("[MBTI Image] ─── 阶段 2：特征提取 ───");
   const appearance = extractAppearanceFromPhoto(photoObs);
   const behavior = extractBehaviorFromTraits(traits);
-  const prompt = buildCatImagePrompt({ mbtiType, template, appearance, behavior });
+  console.log(`[MBTI Image] 外观描述: ${appearance.summaryEn}`);
+  console.log(`[MBTI Image] 行为描述: ${behavior.descriptionEn}`);
 
+  // ── Stage 3: Prompt 构建 ───────────────────────────
+  console.log("[MBTI Image] ─── 阶段 3：Prompt 构建 ───");
+  const prompt = buildCatImagePrompt({ mbtiType, template, appearance, behavior });
+  console.log(`[MBTI Image] Prompt 长度: ${prompt.length} 字符`);
+  console.log(`[MBTI Image] Prompt 前 100 字符: ${prompt.slice(0, 100)}...`);
+
+  // ── Stage 4: API 调用 ──────────────────────────────
+  console.log("[MBTI Image] ─── 阶段 4：MiniMax 图像 API 调用 ───");
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 30_000);
 
+  let response: Response;
   try {
-    const response = await fetch("https://api.minimax.chat/v1/image_generation", {
+    response = await fetch("https://api.minimax.chat/v1/image_generation", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -325,35 +357,71 @@ async function generateMbtiCatImage(
         response_format: "base64",
       }),
     });
-    clearTimeout(timeout);
-
-    if (!response.ok) {
-      const errText = await response.text().catch(() => "");
-      console.warn(`[cat-personality] MiniMax image API error ${response.status}: ${errText}`);
-      return null;
-    }
-
-    const data = await response.json() as {
-      images?: Array<{ base64_image?: string }>;
-      data?: Array<{ base64_image?: string }>;
-    };
-
-    const imageData = data.images?.[0]?.base64_image ?? data.data?.[0]?.base64_image;
-    if (!imageData) {
-      console.warn("[cat-personality] MiniMax image gen returned no image data");
-      return null;
-    }
-
-    return `data:image/png;base64,${imageData}`;
   } catch (err) {
     clearTimeout(timeout);
     if (err instanceof Error && err.name === "AbortError") {
-      console.warn("[cat-personality] MBTI image generation timed out after 30s");
-    } else {
-      console.warn("[cat-personality] MBTI image generation failed:", err);
+      console.warn("[MBTI Image] ❌ 请求超时（30s）");
+      return { ok: false, error: { code: "IMAGE_API_TIMEOUT", message: "图片生成超时（30秒）" } };
     }
-    return null;
+    console.warn("[MBTI Image] ❌ fetch 抛出异常:", err);
+    return {
+      ok: false,
+      error: { code: "NETWORK_ERROR", message: `网络请求失败: ${err instanceof Error ? err.message : String(err)}` },
+    };
   }
+  clearTimeout(timeout);
+
+  console.log(`[MBTI Image] API 响应状态码: ${response.status}`);
+  console.log(`[MBTI Image] API 响应头: ${JSON.stringify(Object.fromEntries(response.headers.entries()))}`);
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => "");
+    console.warn(`[MBTI Image] ❌ API HTTP 错误 ${response.status}: ${errText}`);
+
+    if (response.status === 401 || response.status === 403) {
+      return { ok: false, error: { code: "IMAGE_API_UNAUTHORIZED", message: "图片生成 API 授权失败" } };
+    }
+    return {
+      ok: false,
+      error: { code: "IMAGE_API_ERROR", message: `图片生成接口错误（${response.status}）` },
+    };
+  }
+
+  // ── Stage 5: 响应体解析 ────────────────────────────
+  console.log("[MBTI Image] ─── 阶段 5：响应体解析 ───");
+  let data: Record<string, unknown>;
+  try {
+    data = await response.json() as Record<string, unknown>;
+    console.log(`[MBTI Image] 响应体 keys: ${Object.keys(data).join(", ")}`);
+    console.log(`[MBTI Image] 响应体 base64_image 长度: ${
+      (data.images as unknown[] ?? data.data as unknown[]) ?.[0]
+        ? ((data.images as Array<{ base64_image?: string }>)?.[0]?.base64_image ?? (data.data as Array<{ base64_image?: string }>)?.[0]?.base64_image ?? "").length
+        : 0
+    }`);
+  } catch (err) {
+    console.warn("[MBTI Image] ❌ 响应 JSON 解析失败:", err);
+    return { ok: false, error: { code: "RESPONSE_PARSE_ERROR", message: "API 返回 JSON 解析失败" } };
+  }
+
+  // 尝试多种可能字段
+  const images = data.images as unknown[] | undefined;
+  const respData = data.data as unknown[] | undefined;
+  const imageItem = (images?.[0] as { base64_image?: string } | undefined)
+    ?? (respData?.[0] as { base64_image?: string } | undefined);
+  const base64Image = imageItem?.base64_image;
+
+  if (!base64Image) {
+    console.warn(`[MBTI Image] ❌ 未能从响应中提取 base64_image`);
+    console.warn(`[MBTI Image] data.images: ${JSON.stringify(images)}`);
+    console.warn(`[MBTI Image] data.data: ${JSON.stringify(respData)}`);
+    return { ok: false, error: { code: "IMAGE_RESPONSE_INVALID", message: "图片生成返回格式异常" } };
+  }
+
+  console.log(`[MBTI Image] ✓ 成功提取 base64 图片，长度: ${base64Image.length} 字符`);
+  const imageDataUri = `data:image/png;base64,${base64Image}`;
+  console.log(`[MBTI Image] ✓ 生成完成，最终 URI 长度: ${imageDataUri.length} 字符`);
+
+  return { ok: true, image: imageDataUri };
 }
 
 // ─── 照片分析 ────────────────────────────────────────────
@@ -538,21 +606,27 @@ export async function POST(
 
     // 两阶段生成猫咪形象（失败不阻塞主报告）
     let mbtiCatImage: string | null = null;
-    if (mbtiType && apiKey) {
-      try {
-        mbtiCatImage = await generateMbtiCatImage(mbtiType, photoObs, traits);
-      } catch (err) {
-        console.warn("[cat-personality] MBTI image generation failed:", err);
-        mbtiCatImage = null;
+    let mbtiImageError: MbtiImageError | undefined = undefined;
+    if (mbtiType) {
+      console.log(`[MBTI Image] 收到 mbtiType=${mbtiType}，开始生成流程`);
+      const result = await generateMbtiCatImage(mbtiType, photoObs, traits);
+      if (result.ok) {
+        mbtiCatImage = result.image;
+        console.log(`[MBTI Image] ✓ 生成成功，mbtiCatImage URI 长度=${result.image.length}`);
+      } else {
+        mbtiImageError = result.error;
+        console.log(`[MBTI Image] ✗ 生成失败，error.code=${result.error.code}, error.message=${result.error.message}`);
       }
+    } else {
+      console.log("[MBTI Image] 未收到 mbtiType，跳过图片生成");
     }
 
-    const reportResult = { ...localReport, mbtiCatImage };
+    const reportResult = { ...localReport, mbtiCatImage, mbtiImageError };
 
     if (apiKey) {
       try {
         const polished = await polishWithMiniMax(reportResult, photoObs);
-        return NextResponse.json({ ...polished, mbtiCatImage });
+        return NextResponse.json({ ...polished, mbtiCatImage, mbtiImageError });
       } catch (err) {
         console.warn(
           "[cat-personality] MiniMax 润色失败，降级到本地报告:",
