@@ -133,15 +133,18 @@ export default function ResultPage() {
   const [result, setResult] = useState<CatAnalysisResult | null>(null);
   const [profile, setProfile] = useState<CatProfile | null>(null);
   const [catImage, setCatImage] = useState<string | null>(null);
+  const [mbtiType, setMbtiType] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     const storedResult = sessionStorage.getItem("catResult");
     const storedProfile = sessionStorage.getItem("catProfile");
     const storedImage = sessionStorage.getItem("catImage");
+    const storedMbti = sessionStorage.getItem("catMbtiType");
 
     if (storedResult) setResult(JSON.parse(storedResult));
     if (storedProfile) setProfile(JSON.parse(storedProfile));
     if (storedImage) setCatImage(storedImage);
+    if (storedMbti) setMbtiType(storedMbti);
   }, []);
 
   const handleShare = async () => {
@@ -162,6 +165,7 @@ export default function ResultPage() {
     sessionStorage.removeItem("catProfile");
     sessionStorage.removeItem("catImage");
     sessionStorage.removeItem("catVision");
+    sessionStorage.removeItem("catMbtiType");
     router.push("/upload");
   };
 
@@ -187,7 +191,8 @@ export default function ResultPage() {
     detail,
     interactionGuide,
     sourceCredibility,
-  } = result;
+    mbtiCatImage,
+  } = result as CatAnalysisResult & { mbtiCatImage?: string | null };
 
   return (
     <main className="min-h-screen flex flex-col items-center px-4 py-8">
@@ -222,6 +227,40 @@ export default function ResultPage() {
             </CardContent>
           </Card>
         )}
+
+        {/* ─── MBTI 猫咪人格形象（动态生成） ─── */}
+        {mbtiCatImage ? (
+          <Card className="overflow-hidden">
+            <div className="bg-gradient-to-br from-primary/5 to-violet-50 p-6 flex flex-col items-center gap-3">
+              <div className="relative w-full max-w-[240px] aspect-square">
+                <Image
+                  src={mbtiCatImage}
+                  alt="你的猫咪人格形象"
+                  fill
+                  className="object-contain"
+                  priority
+                  sizes="(max-width: 480px) 200px, 240px"
+                />
+              </div>
+              <div className="text-center space-y-1">
+                <p className="text-2xl font-black text-foreground tracking-widest">
+                  {mbtiType ?? ""}
+                </p>
+                <p className="text-xs text-muted-foreground/70">
+                  基于性格与外观生成的专属猫咪人格形象
+                </p>
+              </div>
+            </div>
+          </Card>
+        ) : mbtiType ? (
+          <Card className="bg-muted/30 border-dashed">
+            <CardContent className="p-4 text-center">
+              <p className="text-xs text-muted-foreground">
+                选择了 {mbtiType}，但猫咪形象生成失败（可能网络问题）
+              </p>
+            </CardContent>
+          </Card>
+        ) : null}
 
         {/* 图片分析结果 */}
         {visionResult && <VisionAnalysisCard vision={visionResult} />}

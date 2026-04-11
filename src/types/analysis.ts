@@ -49,6 +49,8 @@ export interface CatAnalysisInput {
   customInfo?: string;
   /** 照片观察结果（可选，由 MiniMax 预先分析） */
   photoObservation?: PhotoObservation;
+  /** 用户选择的 MBTI 类型（用于生成猫咪形象）*/
+  mbtiType?: string;
 }
 
 /** 升级版性格分析报告（五段结构）*/
@@ -69,6 +71,8 @@ export interface CatAnalysisReport {
   tags: string[];
   /** 免责声明 */
   disclaimer: string;
+  /** 动态生成的 MBTI 猫咪人格形象（base64 data URI），生成失败时为 null */
+  mbtiCatImage?: string | null;
 }
 
 /** 相处指南 */

@@ -229,6 +229,8 @@ export default function FormPage() {
     explorationLevel: 3,
   });
 
+  const [mbtiType, setMbtiType] = useState<string>("");
+
   // 从 sessionStorage 恢复状态
   useEffect(() => {
     const storedVision = sessionStorage.getItem("catVision");
@@ -293,6 +295,10 @@ export default function FormPage() {
       formData.append("socialDesire", String(socialDesire));
       if (customInfo.trim()) {
         formData.append("customInfo", customInfo.trim());
+      }
+      if (mbtiType) {
+        formData.append("mbtiType", mbtiType);
+        sessionStorage.setItem("catMbtiType", mbtiType);
       }
 
       const res = await fetch("/api/cat-personality", {
@@ -383,6 +389,7 @@ export default function FormPage() {
         personality: r.personality,
         interactionGuide: r.interactionGuide,
         sourceCredibility: r.sourceCredibility,
+        mbtiCatImage: (r as { mbtiCatImage?: string | null }).mbtiCatImage,
       };
     }
 
@@ -420,6 +427,7 @@ export default function FormPage() {
         personality: r.personality,
         adjustment: r.adjustment,
         detail: r.detail,
+        mbtiCatImage: (r as { mbtiCatImage?: string | null }).mbtiCatImage,
       };
     }
 
@@ -457,6 +465,7 @@ export default function FormPage() {
       funLine: old.fun_line,
       disclaimer:
         "本报告由 AI 基于您提供的照片和行为信息生成，仅供娱乐参考，不构成专业行为诊断。每只猫都是独特的个体，实际性格可能与报告有所差异。",
+      mbtiCatImage: undefined,
     };
   }
 
@@ -644,6 +653,36 @@ export default function FormPage() {
             <p className="text-xs text-muted-foreground text-right">
               {customInfo.length}/300
             </p>
+          </CardContent>
+        </Card>
+
+        {/* MBTI 类型选择（可选）*/}
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">小猫 MBTI 类型</CardTitle>
+            <p className="text-xs text-muted-foreground font-normal">
+              选填。填写后可生成专属猫咪人格形象图
+            </p>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="grid grid-cols-4 gap-2">
+              {["INTJ","INTP","ENTJ","ENTP","ENFJ","ENFP","INFJ","INFP",
+                "ISTJ","ISTP","ESTJ","ESTP","ISFJ","ISFP","ESFJ","ESFP"].map(t => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setMbtiType(mbtiType === t ? "" : t)}
+                  className={`py-1.5 px-2 rounded-lg border text-xs font-medium transition-all
+                    ${mbtiType === t ? "border-primary bg-primary/10 text-primary" :
+                      "border-input bg-background text-muted-foreground hover:border-primary/50"}`}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+            {mbtiType && (
+              <p className="text-xs text-primary">已选择：{mbtiType}，将在结果页生成专属猫咪人格形象</p>
+            )}
           </CardContent>
         </Card>
 
